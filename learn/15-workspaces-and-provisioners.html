@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI workspaces &amp; provisioners · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="15">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 15</div><h1><span class="num">15</span>CLI workspaces &amp; provisioners</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 60 min · exam objectives: not an exam objective (practical skill)</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li><strong>CLI workspaces</strong>: several state files for one configuration</li><li>When workspaces are the right tool, and when separate folders are better</li><li><strong>Provisioners</strong>: <code>file</code>, <code>local-exec</code>, <code>remote-exec</code>, and why they're a last resort</li><li><code>terraform_data</code>, the modern replacement for <code>null_resource</code></li></ul>
+<h2 id="cli-workspaces">CLI workspaces</h2>
+<p>A configuration normally has one state. <strong>Workspaces</strong> let the same configuration keep <strong>several independent states</strong>, for example to spin up identical copies for testing.</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform workspace show            # current workspace (starts as &quot;default&quot;)
+terraform workspace new dev         # create and switch
+terraform workspace new test
+terraform workspace list            # * marks the current one
+terraform workspace select dev      # switch
+terraform workspace delete test     # delete (its state must be empty, or use -force)</code></pre></div>
+<p>Inside the code, <code>terraform.workspace</code> holds the current workspace name:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = terraform.workspace == &quot;prod&quot; ? &quot;t3.small&quot; : &quot;t3.micro&quot;
+  count         = terraform.workspace == &quot;default&quot; ? 0 : 1
+  tags          = { Name = &quot;web-${terraform.workspace}&quot; }
+}</code></pre></div>
+<p>Where the states live:</p>
+<div class="table"><table><thead><tr><th>Backend</th><th>default workspace</th><th>other workspaces</th></tr></thead><tbody><tr><td>local</td><td><code>terraform.tfstate</code></td><td><code>terraform.tfstate.d/&lt;name&gt;/terraform.tfstate</code></td></tr><tr><td>s3</td><td><code>&lt;key&gt;</code></td><td><code>env:/&lt;name&gt;/&lt;key&gt;</code> (prefix changeable with <code>workspace_key_prefix</code>)</td></tr></tbody></table></div>
+<p>You <strong>can't delete the <code>default</code> workspace</strong>, and you can't delete the one you're currently in.</p>
+<p><strong>When to use them:</strong> short-lived copies of the same infrastructure (feature-branch test environments, trying something safely). <strong>When not to:</strong> long-lived dev/staging/prod that need different credentials, backends, access control or code versions. HashiCorp recommends separate root configurations (folders, or HCP Terraform workspaces) for those. All CLI workspaces share one backend and one set of credentials, so it's easy to apply to the wrong one by mistake.</p>
+<div class="callout exam"><p><strong>Exam tip:</strong> <strong>HCP Terraform workspaces are different</strong> from CLI workspaces. In HCP Terraform each workspace is a separate unit with its own state, variables, permissions and run history, usually one per environment (topic 17).</p></div>
+<h2 id="provisioners">Provisioners</h2>
+<p>Provisioners run scripts or copy files <strong>as part of creating or destroying a resource</strong>. HashiCorp calls them a <strong>last resort</strong>, because:</p>
+<ul><li>Terraform can't model what they do, so plans can't show their effect</li><li>they need network access and credentials (SSH/WinRM) to the machine</li><li>they run <strong>only at creation</strong> by default, not when you change them later</li><li>a failure leaves the resource <strong>tainted</strong> (it's replaced on the next apply)</li></ul>
+<p>Better alternatives: <code>user_data</code> / cloud-init for boot scripts, pre-built images (Packer), configuration management tools, or the provider's own resources.</p>
+<p>There are three provisioners:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami                    = data.aws_ami.al2023.id
+  instance_type          = &quot;t3.micro&quot;
+  key_name               = &quot;terraform-key&quot;
+  vpc_security_group_ids = [aws_security_group.ssh.id]
+
+  connection {                              # used by file and remote-exec
+    type        = &quot;ssh&quot;
+    host        = self.public_ip            # inside provisioners, use self, not aws_instance.web
+    user        = &quot;ec2-user&quot;
+    private_key = file(&quot;~/.ssh/terraform-key.pem&quot;)
+  }
+
+  provisioner &quot;file&quot; {                      # copy a file to the machine
+    source      = &quot;app.conf&quot;
+    destination = &quot;/tmp/app.conf&quot;
+  }
+
+  provisioner &quot;remote-exec&quot; {               # run commands ON the machine
+    inline = [
+      &quot;sudo dnf install -y httpd&quot;,
+      &quot;sudo systemctl enable --now httpd&quot;,
+    ]
+  }
+
+  provisioner &quot;local-exec&quot; {                # run a command on the machine running Terraform
+    command = &quot;echo ${self.public_ip} &gt;&gt; inventory.txt&quot;
+  }
+
+  provisioner &quot;local-exec&quot; {
+    when       = destroy                    # destroy-time provisioner
+    command    = &quot;echo destroyed ${self.id} &gt;&gt; inventory.txt&quot;
+    on_failure = continue                   # default is fail
+  }
+}</code></pre></div>
+<div class="table"><table><thead><tr><th>Setting</th><th>Values</th></tr></thead><tbody><tr><td><code>when</code></td><td>(default) creation-time; <code>destroy</code> = run before the resource is destroyed</td></tr><tr><td><code>on_failure</code></td><td><code>fail</code> (default: error, and a creation-time failure <strong>taints</strong> the resource) or <code>continue</code> (ignore)</td></tr><tr><td><code>interpreter</code> (local-exec)</td><td>e.g. <code>[&quot;PowerShell&quot;, &quot;-Command&quot;]</code> on Windows, <code>[&quot;/bin/bash&quot;, &quot;-c&quot;]</code></td></tr><tr><td><code>working_dir</code>, <code>environment</code> (local-exec)</td><td>where and with which environment variables to run</td></tr></tbody></table></div>
+<p>Provisioners run in the order written. If a creation-time provisioner fails, the resource is marked <strong>tainted</strong>, and the next apply destroys and recreates it.</p>
+<h2 id="terraform-data-replaces-null-resource">terraform_data (replaces null_resource)</h2>
+<p>Sometimes you want to run a provisioner that isn't tied to any real resource, and re-run it when something changes. <code>terraform_data</code> is built into Terraform (1.4+, no provider needed) and replaces the <code>null_resource</code> from the old <code>null</code> provider:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;terraform_data&quot; &quot;deploy_site&quot; {
+  triggers_replace = [filesha256(&quot;site/index.html&quot;)]    # re-run when the file changes
+
+  provisioner &quot;local-exec&quot; {
+    command = &quot;aws s3 sync site/ s3://${aws_s3_bucket.site.bucket}/&quot;
+  }
+}</code></pre></div>
+<ul><li><code>triggers_replace</code>: when any value in it changes, the resource is replaced, so its provisioners run again.</li><li><code>input</code> / <code>output</code>: store a value and read it back, useful with <code>replace_triggered_by</code>.</li></ul>
+<h2 id="summary">Summary</h2>
+<ul><li>CLI workspaces = several states for one configuration; <code>terraform.workspace</code> gives the name; the <code>default</code> workspace can't be deleted.</li><li>For separate long-lived environments prefer separate configurations or HCP Terraform workspaces.</li><li>Provisioners (<code>file</code>, <code>remote-exec</code>, <code>local-exec</code>) are a last resort; use <code>self</code> inside them.</li><li>Creation-time failure → resource tainted. <code>when = destroy</code> and <code>on_failure = continue</code> change the behaviour.</li><li><code>terraform_data</code> + <code>triggers_replace</code> replaces <code>null_resource</code>.</li></ul></article></div><div class="pager"><a href="14-modules.html">← Modules</a><button class="done-btn" data-key="learn-15" type="button">Mark lesson as done</button><a class="go" href="../test/15-workspaces-and-provisioners.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

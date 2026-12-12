@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Infrastructure as Code &amp; Terraform · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="1">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 1</div><h1><span class="num">1</span>Infrastructure as Code &amp; Terraform</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (22 questions) · <a href="../learn/01-iac-and-terraform.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>This topic is about concepts, so the challenges are thinking exercises. Write your answers down (a text file is fine) before you open the solutions.</p>
+<h3 id="challenge-1-1-declarative-or-imperative">Challenge 1.1: Declarative or imperative?</h3>
+<p>Label each statement <strong>D</strong> (declarative) or <strong>I</strong> (imperative):</p>
+<ol><li>"Run <code>aws ec2 run-instances</code> three times."</li><li>"There must be exactly three web servers tagged <code>role=web</code>."</li><li>"If the bucket doesn't exist, create it; otherwise skip."</li><li>"The DNS record <code>app.example.com</code> points at the load balancer."</li><li>A Bash script that loops over a list of users and calls <code>aws iam create-user</code> for each.</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><strong>I</strong>: a step to perform.</li><li><strong>D</strong>: a desired end state.</li><li><strong>I</strong>: you wrote the logic (check, then act). A declarative tool does that check for you.</li><li><strong>D</strong>: an end state.</li><li><strong>I</strong>: a sequence of steps. The Terraform version would be one <code>aws_iam_user</code> resource with <code>for_each</code> over the list (topic 5).</li></ol>
+</details>
+<h3 id="challenge-1-2-pick-the-right-tool">Challenge 1.2: Pick the right tool</h3>
+<p>Your company needs to do the following. For each, say whether it's a job for a <strong>provisioning</strong> tool (Terraform) or a <strong>configuration-management</strong> tool (Ansible/Chef/Puppet), and why.</p>
+<ol><li>Create a VPC, subnets and 4 EC2 instances in AWS.</li><li>Install and configure Nginx on those 4 instances, and update its config every week.</li><li>Create the same network in Azure for a second region.</li><li>Create GitHub repositories with branch protection for every new team.</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><strong>Terraform</strong>: creating cloud infrastructure.</li><li><strong>Configuration management</strong>: changing software <em>inside</em> existing servers repeatedly is mutable configuration. (The immutable alternative: bake Nginx into an image with Packer and replace instances with Terraform.)</li><li><strong>Terraform</strong>: same tool and workflow, different provider (<code>azurerm</code>). That's the multi-cloud benefit.</li><li><strong>Terraform</strong>, with the <code>github</code> provider. Terraform manages anything with an API, not just clouds.</li></ol>
+</details>
+<h3 id="challenge-1-3-explain-it-to-your-manager">Challenge 1.3: Explain it to your manager</h3>
+<p>Write 4–6 sentences for a manager who asks: <em>"Why should we move from clicking in the console to Terraform?"</em> Mention at least four distinct benefits and one thing Terraform does <strong>not</strong> do.</p>
+<details><summary>Show a model answer</summary>
+<p>"With Terraform our infrastructure is written as code in Git, so every change is reviewed in a pull request and we have a full history of who changed what. The same code builds identical dev, test and production environments, which removes 'works in test, broken in prod' surprises. Terraform shows us a plan of exactly what will change before anything happens, so changes are predictable. Common setups become reusable modules, so new projects start in minutes. It works across AWS, Azure and services like GitHub with one workflow. It does not configure software inside servers. For that we'd still use images or a tool like Ansible."</p>
+</details>
+<h3 id="challenge-1-4-explore-the-registry">Challenge 1.4: Explore the Registry</h3>
+<p>Open the <a href="https://registry.terraform.io/browse/providers" target="_blank" rel="noopener">Terraform Registry</a> in a browser.</p>
+<ol><li>Find the <strong>AWS</strong> provider. Who publishes it, and what is its latest version?</li><li>Find a provider that has nothing to do with a cloud platform.</li><li>Find the docs page for the <code>aws_s3_bucket</code> resource and list two of its arguments.</li></ol>
+<details><summary>Show solution</summary>
+<ol><li>Published by <strong>HashiCorp</strong> (namespace <code>hashicorp/aws</code>), marked <em>Official</em>. The version changes often, and at the time of writing it's in the 6.x series.</li><li>Examples: <code>hashicorp/random</code>, <code>hashicorp/local</code>, <code>integrations/github</code>, <code>cloudflare/cloudflare</code>, <code>DataDog/datadog</code>.</li><li>For example <code>bucket</code> (the name) and <code>force_destroy</code> (allow deleting a non-empty bucket). Since provider v4, features like versioning and website hosting are <strong>separate resources</strong> (<code>aws_s3_bucket_versioning</code>, ...). You'll use them later.</li></ol>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><span></span><a class="go" href="../learn/02-setup-and-first-config.html">Next lesson: Setup &amp; first config →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

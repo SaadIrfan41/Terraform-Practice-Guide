@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Providers &amp; the dependency lock file · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="4">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 4</div><h1><span class="num">4</span>Providers &amp; the dependency lock file</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (34 questions) · <a href="../learn/04-providers-and-lock-file.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>These challenges mostly use the free <code>random</code> provider, plus S3 buckets, which cost nothing while empty. Destroy at the end.</p>
+<h3 id="challenge-4-1-read-the-constraints">Challenge 4.1: Read the constraints</h3>
+<p>Which versions does each constraint allow? Choose from: 5.9.0, 6.0.0, 6.2.5, 6.3.0, 7.0.0.</p>
+<ol><li><code>~&gt; 6.0</code></li><li><code>~&gt; 6.2.0</code></li><li><code>&gt;= 6.0</code></li><li><code>&gt;= 6.2, &lt; 6.3</code></li><li><code>~&gt; 6</code></li></ol>
+<details><summary>Show solution</summary>
+<ol><li>6.0.0, 6.2.5, 6.3.0</li><li>6.2.5 only</li><li>6.0.0, 6.2.5, 6.3.0, 7.0.0</li><li>6.2.5 only</li><li>6.0.0, 6.2.5, 6.3.0. With a single number, Terraform treats <code>~&gt; 6</code> like <code>~&gt; 6.0</code>: at least 6, below 7. (Tested: <code>~&gt; 2</code> on the <code>random</code> provider installs 2.3.1, not 3.x.) Most people write <code>~&gt; 6.0</code> because it's clearer.</li></ol>
+</details>
+<h3 id="challenge-4-2-break-and-fix-the-version-check">Challenge 4.2: Break and fix the version check</h3>
+<p>Create a folder with this <code>main.tf</code>, run <code>terraform init</code>, read the error, then fix the constraint so it works with your installed Terraform.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&lt; 1.0&quot;
+}</code></pre></div>
+<details><summary>Show solution</summary>
+<p><code>init</code> fails with <strong>"Unsupported Terraform Core version"</strong>, saying this configuration doesn't support your version. Change it to:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&gt;= 1.12&quot;
+}</code></pre></div>
+</details>
+<h3 id="challenge-4-3-explore-the-lock-file">Challenge 4.3: Explore the lock file</h3>
+<ol><li>Create a configuration that uses <code>hashicorp/random</code> with constraint <code>~&gt; 3.0</code> and one <code>resource &quot;random_pet&quot; &quot;name&quot; {}</code>. Run <code>init</code> and open <code>.terraform.lock.hcl</code>. Which version was locked?</li><li>Change the constraint to <code>~&gt; 3.5.0</code> and run <code>terraform init</code>. What happens?</li><li>Make it work, and explain what changed in the lock file.</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_providers {
+    random = {
+      source  = &quot;hashicorp/random&quot;
+      version = &quot;~&gt; 3.0&quot;
+    }
+  }
+}
+
+resource &quot;random_pet&quot; &quot;name&quot; {}</code></pre></div>
+<ol><li>The newest 3.x (for example 3.7.x).</li><li><code>init</code> fails: the <strong>locked</strong> version doesn't match the new constraint, and Terraform won't change the lock file on its own.</li><li>Run <code>terraform init -upgrade</code>. Terraform picks the newest 3.5.x, and the lock file's <code>version</code>, <code>constraints</code> and <code>hashes</code> change. In a team you'd commit that change.</li></ol>
+</details>
+<h3 id="challenge-4-4-two-regions-one-configuration">Challenge 4.4: Two regions, one configuration</h3>
+<p>Write a configuration that creates <strong>one S3 bucket in <code>us-east-1</code> and one in <code>eu-west-1</code></strong>, using a default AWS provider and an aliased one. Use <code>bucket_prefix</code> so the names are unique. Output both bucket regions.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&gt;= 1.12&quot;
+  required_providers {
+    aws = {
+      source  = &quot;hashicorp/aws&quot;
+      version = &quot;~&gt; 6.0&quot;
+    }
+  }
+}
+
+provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;
+}
+
+provider &quot;aws&quot; {
+  alias  = &quot;eu&quot;
+  region = &quot;eu-west-1&quot;
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;us&quot; {
+  bucket_prefix = &quot;learn-us-&quot;
+  force_destroy = true
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;eu&quot; {
+  provider      = aws.eu
+  bucket_prefix = &quot;learn-eu-&quot;
+  force_destroy = true
+}
+
+output &quot;regions&quot; {
+  value = [aws_s3_bucket.us.bucket_region, aws_s3_bucket.eu.bucket_region]
+}</code></pre></div>
+<p><code>apply</code> shows <code>[&quot;us-east-1&quot;, &quot;eu-west-1&quot;]</code>. Remove the <code>alias</code> line and run <code>validate</code> to see the <code>Duplicate provider configuration</code> error. Then put it back and <code>destroy</code>.</p>
+</details>
+<h3 id="challenge-4-5-tag-everything-automatically">Challenge 4.5: Tag everything automatically</h3>
+<p>Add <code>default_tags</code> to your default provider so every resource gets <code>ManagedBy = &quot;terraform&quot;</code> and <code>Course = &quot;learn-terraform&quot;</code>. Apply and check the US bucket's tags in the console. Does the EU bucket have them? Why?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;
+  default_tags {
+    tags = {
+      ManagedBy = &quot;terraform&quot;
+      Course    = &quot;learn-terraform&quot;
+    }
+  }
+}</code></pre></div>
+<p>The US bucket has both tags. The EU bucket does <strong>not</strong>: <code>default_tags</code> belongs to one provider <strong>configuration</strong>, and the EU bucket uses the <code>aws.eu</code> configuration. Add the same <code>default_tags</code> block there too. <code>destroy</code> when done.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="03-core-workflow.html">← Core workflow</a><a class="go" href="../learn/05-resources-and-meta-arguments.html">Next lesson: Resources &amp; meta-arguments →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

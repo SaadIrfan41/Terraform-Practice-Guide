@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Expressions, functions &amp; dynamic blocks · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="8">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 8</div><h1><span class="num">8</span>Expressions, functions &amp; dynamic blocks</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (8 questions) · <a href="../learn/08-expressions-and-functions.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>Everything here runs in <code>terraform console</code> or <code>plan</code>, so it's free.</p>
+<h3 id="challenge-8-1-console-drills">Challenge 8.1: Console drills</h3>
+<p>In <code>terraform console</code>, write one expression for each:</p>
+<ol><li>The largest number in the list <code>[4, 19, 7]</code> (careful: <code>max</code> takes separate arguments).</li><li><code>&quot;web-01,web-02,web-03&quot;</code> turned into a list.</li><li>The list <code>[&quot;10.0.5.0/24&quot;, &quot;10.0.0.0/24&quot;, &quot;10.0.2.0/24&quot;]</code> sorted.</li><li>Merge <code>{ Project = &quot;x&quot;, Env = &quot;dev&quot; }</code> with <code>{ Env = &quot;prod&quot; }</code> so <code>Env</code> is <code>prod</code>.</li><li>The third <code>/24</code> subnet (index 2) of <code>10.10.0.0/16</code>.</li><li><code>&quot;Hello&quot;</code> if <code>var.name</code> is empty, otherwise <code>&quot;Hello, &lt;name&gt;&quot;</code>.</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">&gt; max([4, 19, 7]...)
+19
+&gt; split(&quot;,&quot;, &quot;web-01,web-02,web-03&quot;)
+[&quot;web-01&quot;,&quot;web-02&quot;,&quot;web-03&quot;]
+&gt; sort([&quot;10.0.5.0/24&quot;, &quot;10.0.0.0/24&quot;, &quot;10.0.2.0/24&quot;])
+[&quot;10.0.0.0/24&quot;,&quot;10.0.2.0/24&quot;,&quot;10.0.5.0/24&quot;]
+&gt; merge({ Project = &quot;x&quot;, Env = &quot;dev&quot; }, { Env = &quot;prod&quot; })
+{ Env = &quot;prod&quot;, Project = &quot;x&quot; }
+&gt; cidrsubnet(&quot;10.10.0.0/16&quot;, 8, 2)
+&quot;10.10.2.0/24&quot;</code></pre></div>
+<p>The <code>...</code> after a list <strong>expands</strong> it into separate arguments. For item 6, with a <code>variable &quot;name&quot;</code> defined:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">var.name == &quot;&quot; ? &quot;Hello&quot; : &quot;Hello, ${var.name}&quot;</code></pre></div>
+</details>
+<h3 id="challenge-8-2-for-expressions">Challenge 8.2: for expressions</h3>
+<p>Given:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;servers&quot; {
+  default = {
+    web1 = { size = &quot;t3.micro&quot;, env = &quot;dev&quot; }
+    web2 = { size = &quot;t3.large&quot;, env = &quot;prod&quot; }
+    web3 = { size = &quot;t3.micro&quot;, env = &quot;prod&quot; }
+  }
+}</code></pre></div>
+<p>Write locals for:</p>
+<ol><li>a list of all server names</li><li>a map of name → size for <strong>prod</strong> servers only</li><li>a list of names in upper case</li><li>a set of all distinct sizes</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">locals {
+  names      = keys(var.servers)                                   # or [for k, _ in var.servers : k]
+  prod_sizes = { for k, s in var.servers : k =&gt; s.size if s.env == &quot;prod&quot; }
+  upper      = [for k in keys(var.servers) : upper(k)]
+  sizes      = toset([for s in values(var.servers) : s.size])
+}</code></pre></div>
+<p>Check them in <code>terraform console</code> with <code>local.prod_sizes</code> and so on.</p>
+</details>
+<h3 id="challenge-8-3-optional-resource-with-a-conditional">Challenge 8.3: Optional resource with a conditional</h3>
+<p>Add a <code>bool</code> variable <code>create_logs_bucket</code> (default <code>false</code>). Create an S3 bucket <strong>only</strong> when it's <code>true</code>, and output the bucket name, or <code>&quot;none&quot;</code> when it isn't created. Plan both ways.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;create_logs_bucket&quot; {
+  type    = bool
+  default = false
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;logs&quot; {
+  count         = var.create_logs_bucket ? 1 : 0
+  bucket_prefix = &quot;c83-logs-&quot;
+}
+
+output &quot;logs_bucket&quot; {
+  value = var.create_logs_bucket ? aws_s3_bucket.logs[0].bucket : &quot;none&quot;
+}</code></pre></div>
+<p><code>one(aws_s3_bucket.logs[*].bucket)</code> is a neat alternative: it returns the single element or <code>null</code> when the list is empty. Plan with <code>-var=&quot;create_logs_bucket=true&quot;</code> to see the bucket appear.</p>
+</details>
+<h3 id="challenge-8-4-generate-security-group-rules">Challenge 8.4: Generate security group rules</h3>
+<p>Write an <code>aws_security_group</code> whose <strong>inline</strong> <code>ingress</code> blocks are generated from this variable with a <code>dynamic</code> block:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;rules&quot; {
+  default = {
+    ssh   = { port = 22,  cidr = &quot;10.0.0.0/8&quot; }
+    http  = { port = 80,  cidr = &quot;0.0.0.0/0&quot; }
+    https = { port = 443, cidr = &quot;0.0.0.0/0&quot; }
+  }
+}</code></pre></div>
+<p>Use the map key as each rule's <code>description</code>. Run <code>plan</code> and count the ingress blocks.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_security_group&quot; &quot;web&quot; {
+  name = &quot;c84-dynamic&quot;
+
+  dynamic &quot;ingress&quot; {
+    for_each = var.rules
+    iterator = rule
+    content {
+      description = rule.key
+      from_port   = rule.value.port
+      to_port     = rule.value.port
+      protocol    = &quot;tcp&quot;
+      cidr_blocks = [rule.value.cidr]
+    }
+  }
+}</code></pre></div>
+<p>The plan shows three <code>ingress</code> blocks. Add a fourth map entry and plan again: no code change needed.</p>
+</details>
+<h3 id="challenge-8-5-render-a-template-file">Challenge 8.5: Render a template file</h3>
+<p>Create <code>index.tftpl</code>:</p>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">&lt;h1&gt;${title}&lt;/h1&gt;
+&lt;ul&gt;
+%{ for item in items ~}
+  &lt;li&gt;${item}&lt;/li&gt;
+%{ endfor ~}
+&lt;/ul&gt;</code></pre></div>
+<p>Upload the rendered result to an S3 bucket as <code>index.html</code> with <code>aws_s3_object</code> and <code>content = templatefile(...)</code>, passing a title and a list of three items.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;site&quot; {
+  bucket_prefix = &quot;c85-site-&quot;
+  force_destroy = true
+}
+
+resource &quot;aws_s3_object&quot; &quot;index&quot; {
+  bucket       = aws_s3_bucket.site.id
+  key          = &quot;index.html&quot;
+  content_type = &quot;text/html&quot;
+  content = templatefile(&quot;${path.module}/index.tftpl&quot;, {
+    title = &quot;My Terraform page&quot;
+    items = [&quot;plan&quot;, &quot;apply&quot;, &quot;destroy&quot;]
+  })
+}</code></pre></div>
+<p><code>~</code> in <code>%{ ... ~}</code> trims the newline after the directive, so the HTML has no blank lines. <code>path.module</code> is the folder of the current module. <code>destroy</code> when done.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="07-data-sources.html">← Data sources</a><a class="go" href="../learn/09-custom-conditions.html">Next lesson: Custom conditions →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

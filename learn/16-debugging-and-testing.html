@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debugging, graph &amp; testing · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="16">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 16</div><h1><span class="num">16</span>Debugging, graph &amp; testing</h1><p class="meta"><span class="lvl advanced">Advanced</span> · about 60 min · exam objectives: 7c</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Turning on detailed logs with <code>TF_LOG</code> and saving them with <code>TF_LOG_PATH</code></li><li>Reading common errors</li><li>Visualising dependencies with <code>terraform graph</code></li><li>Testing expressions in <code>terraform console</code></li><li>Writing automated tests with <code>terraform test</code></li></ul>
+<h2 id="verbose-logging">Verbose logging</h2>
+<p>Terraform is quiet by default. To see what it's doing (API calls, provider requests, why something is being replaced), set the <code>TF_LOG</code> environment variable:</p>
+<div class="table"><table><thead><tr><th>Level</th><th>Detail</th></tr></thead><tbody><tr><td><code>TRACE</code></td><td>Everything, the most verbose</td></tr><tr><td><code>DEBUG</code></td><td>Detailed internal steps</td></tr><tr><td><code>INFO</code></td><td>General information</td></tr><tr><td><code>WARN</code></td><td>Warnings</td></tr><tr><td><code>ERROR</code></td><td>Errors only</td></tr><tr><td><code>JSON</code></td><td><code>TRACE</code>-level output in machine-readable JSON</td></tr></tbody></table></div>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">$env:TF_LOG = &quot;DEBUG&quot;
+$env:TF_LOG_PATH = &quot;terraform-debug.log&quot;   # write to a file instead of the terminal
+terraform plan
+Remove-Item Env:TF_LOG, Env:TF_LOG_PATH</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">export TF_LOG=DEBUG
+export TF_LOG_PATH=terraform-debug.log
+terraform plan
+unset TF_LOG TF_LOG_PATH</code></pre></div>
+<ul><li><code>TF_LOG_PATH</code> only takes effect when <code>TF_LOG</code> is also set. It <strong>appends</strong> to the file.</li><li><code>TF_LOG_CORE</code> and <code>TF_LOG_PROVIDER</code> set the level separately for Terraform core and for providers. That's handy when a provider's API traffic is what you need to see.</li><li>Any value other than the levels above behaves like <code>TRACE</code>. Unset the variable (or set it to <code>off</code>) to turn logging off.</li><li>If Terraform itself crashes (a bug, not a normal error), it writes a <code>crash.log</code> with the panic details, for a bug report.</li></ul>
+<div class="callout warn"><p><strong>Warning:</strong> Debug logs can contain secrets and tokens. Never share them publicly without checking.</p></div>
+<h2 id="reading-errors">Reading errors</h2>
+<p>Most problems fall into a few groups:</p>
+<div class="table"><table><thead><tr><th>Kind of error</th><th>Example</th><th>Where to look</th></tr></thead><tbody><tr><td>Syntax / HCL</td><td><code>Unsupported argument</code>, <code>Missing required argument</code>, <code>Invalid reference</code></td><td><code>terraform validate</code>; the line number in the message</td></tr><tr><td>Type</td><td><code>Inappropriate value for attribute &quot;count&quot;: number required</code></td><td>variable types, conversions (<code>tonumber</code>)</td></tr><tr><td>Provider / API</td><td><code>UnauthorizedOperation</code>, <code>InvalidAMIID.NotFound</code>, <code>BucketAlreadyExists</code></td><td>the cloud: permissions, region, names; <code>TF_LOG=DEBUG</code> shows the raw API response</td></tr><tr><td>State</td><td><code>Error acquiring the state lock</code></td><td>someone else is running; <code>force-unlock</code> only if sure</td></tr><tr><td>Version</td><td><code>Unsupported Terraform Core version</code>, provider constraint conflicts</td><td><code>required_version</code>, <code>init -upgrade</code></td></tr></tbody></table></div>
+<h2 id="terraform-graph">terraform graph</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform graph &gt; graph.dot
+terraform graph -type=plan-destroy</code></pre></div>
+<p>Prints the <strong>dependency graph</strong> in DOT format. Paste it into any Graphviz viewer, or render it with <code>dot -Tsvg graph.dot &gt; graph.svg</code> if Graphviz is installed, to see which resources depend on which. Useful for finding why something is created in a certain order, or for spotting unwanted dependencies.</p>
+<h2 id="terraform-console">terraform console</h2>
+<p><code>terraform console</code> gives you an interactive prompt for evaluating expressions against your configuration and current state: <code>var.x</code>, <code>local.y</code>, <code>aws_instance.web.public_ip</code>, function calls. It's the quickest way to debug a complicated <code>for</code> expression. It reads state but never changes it.</p>
+<h2 id="terraform-test">terraform test</h2>
+<p><code>terraform test</code> (Terraform 1.6+) runs automated tests written in HCL. Test files end in <code>.tftest.hcl</code> and usually live in a <code>tests/</code> folder.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl"># tests/bucket.tftest.hcl
+variables {
+  name_prefix = &quot;test-&quot;
+}
+
+run &quot;plan_has_versioning&quot; {
+  command = plan                       # only plan, so it creates nothing
+
+  assert {
+    condition     = aws_s3_bucket_versioning.this.versioning_configuration[0].status == &quot;Enabled&quot;
+    error_message = &quot;Versioning should be enabled by default&quot;
+  }
+}
+
+run &quot;create_and_check&quot; {
+  command = apply                      # really creates, then destroys at the end of the test
+
+  assert {
+    condition     = startswith(aws_s3_bucket.this.bucket, &quot;test-&quot;)
+    error_message = &quot;Bucket name must start with the prefix&quot;
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform test</code></pre></div>
+<ul><li>Each <code>run</code> block runs <code>plan</code> or <code>apply</code> (the default) and checks its <code>assert</code> blocks.</li><li>Resources created by <code>apply</code> runs are <strong>destroyed automatically</strong> when the test file finishes.</li><li><code>variables</code> blocks set inputs; a <code>run</code> can override them. <code>expect_failures</code> tests that a validation <strong>should</strong> fail.</li><li><strong>Mocking (1.7+):</strong> <code>mock_provider &quot;aws&quot; {}</code> replaces the real provider with fake data, so tests run with no cloud account and no cost.</li></ul>
+<p>Combined with <code>fmt -check</code> and <code>validate</code>, <code>terraform test</code> lets a CI pipeline catch mistakes before anyone runs <code>apply</code>. Popular extra tools: <strong>TFLint</strong> (linting and provider-specific mistakes) and <strong>Checkov</strong> or <strong>Trivy</strong> (security scanning).</p>
+<h2 id="summary">Summary</h2>
+<ul><li><code>TF_LOG=TRACE|DEBUG|INFO|WARN|ERROR|JSON</code>; <code>TF_LOG_PATH</code> writes to a file; <code>TF_LOG_CORE</code>/<code>TF_LOG_PROVIDER</code> split the levels.</li><li><code>crash.log</code> is only written when Terraform itself panics.</li><li><code>terraform graph</code> outputs DOT; <code>terraform console</code> evaluates expressions.</li><li><code>terraform test</code> runs <code>.tftest.hcl</code> files with <code>run</code> and <code>assert</code> blocks; <code>mock_provider</code> avoids real infrastructure.</li></ul></article></div><div class="pager"><a href="15-workspaces-and-provisioners.html">← Workspaces &amp; provisioners</a><button class="done-btn" data-key="learn-16" type="button">Mark lesson as done</button><a class="go" href="../test/16-debugging-and-testing.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

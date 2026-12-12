@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Custom conditions: validation, pre/postconditions &amp; checks · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="9">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 9</div><h1><span class="num">9</span>Custom conditions: validation, pre/postconditions &amp; checks</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (9 questions) · <a href="../learn/09-custom-conditions.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><h3 id="challenge-9-1-guard-the-inputs">Challenge 9.1: Guard the inputs</h3>
+<p>Write three variables with validation:</p>
+<ol><li><code>environment</code>: must be <code>dev</code>, <code>staging</code> or <code>prod</code>.</li><li><code>bucket_name</code>: 3–63 characters, lowercase letters, digits and hyphens only.</li><li><code>instance_type</code>: must start with <code>t3.</code></li></ol>
+<p>Prove each one by running <code>terraform plan -var=...</code> with a bad value and reading your error message.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;environment&quot; {
+  type = string
+  validation {
+    condition     = contains([&quot;dev&quot;, &quot;staging&quot;, &quot;prod&quot;], var.environment)
+    error_message = &quot;environment must be one of: dev, staging, prod.&quot;
+  }
+}
+
+variable &quot;bucket_name&quot; {
+  type = string
+  validation {
+    condition     = can(regex(&quot;^[a-z0-9-]{3,63}$&quot;, var.bucket_name))
+    error_message = &quot;bucket_name must be 3-63 characters of a-z, 0-9 and &#x27;-&#x27;.&quot;
+  }
+}
+
+variable &quot;instance_type&quot; {
+  type    = string
+  default = &quot;t3.micro&quot;
+  validation {
+    condition     = startswith(var.instance_type, &quot;t3.&quot;)
+    error_message = &quot;Only t3 instance types are allowed in this course.&quot;
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -var=&quot;environment=qa&quot; -var=&quot;bucket_name=ok-name&quot;</code></pre></div>
+<p>The plan stops with <strong>Invalid value for variable</strong> and your message.</p>
+</details>
+<h3 id="challenge-9-2-cross-variable-validation">Challenge 9.2: Cross-variable validation</h3>
+<p>Add <code>min_instances</code> and <code>max_instances</code> (numbers). Validate that <code>max_instances</code> is greater than or equal to <code>min_instances</code>, and that both are between 1 and 10.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;min_instances&quot; {
+  type    = number
+  default = 1
+  validation {
+    condition     = var.min_instances &gt;= 1 &amp;&amp; var.min_instances &lt;= 10
+    error_message = &quot;min_instances must be 1-10.&quot;
+  }
+}
+
+variable &quot;max_instances&quot; {
+  type    = number
+  default = 2
+  validation {
+    condition     = var.max_instances &gt;= 1 &amp;&amp; var.max_instances &lt;= 10
+    error_message = &quot;max_instances must be 1-10.&quot;
+  }
+  validation {
+    condition     = var.max_instances &gt;= var.min_instances
+    error_message = &quot;max_instances must be &gt;= min_instances.&quot;
+  }
+}</code></pre></div>
+<p>Referencing another variable inside <code>validation</code> needs <strong>Terraform 1.9 or later</strong>.</p>
+</details>
+<h3 id="challenge-9-3-pre-and-postconditions-on-an-instance">Challenge 9.3: Pre- and postconditions on an instance</h3>
+<p>Launch a <code>t3.micro</code> into a default-VPC subnet (see challenge 7.2) and add:</p>
+<ul><li>a <strong>precondition</strong> that the AMI from your data source is <code>x86_64</code></li><li>a <strong>postcondition</strong> that the instance has a non-empty <code>public_dns</code></li></ul>
+<p>Then break the precondition by changing the AMI filter to <code>al2023-ami-2023.*-arm64</code> and plan.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+  subnet_id     = data.aws_subnets.default.ids[0]
+
+  lifecycle {
+    precondition {
+      condition     = data.aws_ami.al2023.architecture == &quot;x86_64&quot;
+      error_message = &quot;t3 instances need an x86_64 AMI, got ${data.aws_ami.al2023.architecture}.&quot;
+    }
+    postcondition {
+      condition     = self.public_dns != &quot;&quot;
+      error_message = &quot;Instance has no public DNS name.&quot;
+    }
+  }
+}</code></pre></div>
+<p>With the arm64 filter, <code>plan</code> fails with <strong>Resource precondition failed</strong> and your message, before any API call creates anything. Change it back, apply, then <code>destroy</code>.</p>
+</details>
+<h3 id="challenge-9-4-a-non-blocking-check">Challenge 9.4: A non-blocking check</h3>
+<p>Add a <code>check</code> block that warns if your web instance from 9.3 is <strong>not</strong> in the <code>running</code> state. Use the instance's <code>instance_state</code> attribute. Stop the instance in the console and run <code>terraform plan</code>. Does the plan fail?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">check &quot;instance_running&quot; {
+  assert {
+    condition     = aws_instance.web.instance_state == &quot;running&quot;
+    error_message = &quot;Web instance is ${aws_instance.web.instance_state}, not running.&quot;
+  }
+}</code></pre></div>
+<p>No. The plan <strong>succeeds</strong> and prints a <strong>Warning: Check block assertion failed</strong> with your message. That's the difference from pre/postconditions, which stop the run. Start the instance again and <code>destroy</code> when done.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="08-expressions-and-functions.html">← Expressions &amp; functions</a><a class="go" href="../learn/10-sensitive-data.html">Next lesson: Sensitive data →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

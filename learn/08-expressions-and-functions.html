@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Expressions, functions &amp; dynamic blocks · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="8">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 8</div><h1><span class="num">8</span>Expressions, functions &amp; dynamic blocks</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 75 min · exam objectives: 4e</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Strings and templates, operators, and conditional expressions</li><li><code>for</code> expressions and splat (<code>[*]</code>) expressions</li><li>The most useful built-in functions, and testing them in <code>terraform console</code></li><li><code>dynamic</code> blocks to generate nested blocks</li></ul>
+<h2 id="strings-and-templates">Strings and templates</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">locals {
+  name    = &quot;web-${var.environment}&quot;                       # interpolation
+  greet   = &quot;Hello, %{ if var.vip }VIP %{ endif }user&quot;     # template directive
+  script  = &lt;&lt;-EOT
+    #!/bin/bash
+    echo &quot;env=${var.environment}&quot; &gt; /etc/app.conf
+  EOT
+}</code></pre></div>
+<p><code>&lt;&lt;-EOT</code> (with the dash) strips leading indentation, so you can indent heredocs neatly. <code>templatefile(&quot;path.tftpl&quot;, { ... })</code> renders a template file with variables, which is cleaner than long heredocs for user data.</p>
+<h2 id="operators-and-conditionals">Operators and conditionals</h2>
+<ul><li>Arithmetic <code>+ - * / %</code>, comparison <code>== != &lt; &lt;= &gt; &gt;=</code>, logic <code>&amp;&amp; || !</code>.</li><li><strong>Conditional:</strong> <code>condition ? true_value : false_value</code></li></ul>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">instance_type = var.environment == &quot;prod&quot; ? &quot;t3.large&quot; : &quot;t3.micro&quot;
+count         = var.create_bucket ? 1 : 0</code></pre></div>
+<p>Both results should have the same type.</p>
+<h2 id="for-expressions">for expressions</h2>
+<p>A <code>for</code> expression transforms one collection into another.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;users&quot; {
+  default = [&quot;alice&quot;, &quot;bob&quot;, &quot;carol&quot;]
+}
+
+locals {
+  upper      = [for u in var.users : upper(u)]                  # list: [&quot;ALICE&quot;,&quot;BOB&quot;,&quot;CAROL&quot;]
+  emails     = { for u in var.users : u =&gt; &quot;${u}@example.com&quot; } # map: { alice = &quot;alice@...&quot; }
+  not_bob    = [for u in var.users : u if u != &quot;bob&quot;]           # filter with if
+  ips_by_name = { for k, inst in aws_instance.web : k =&gt; inst.public_ip }  # over a map
+}</code></pre></div>
+<ul><li><code>[ ... ]</code> produces a <strong>list/tuple</strong>, <code>{ ... }</code> produces a <strong>map/object</strong> (needs <code>key =&gt; value</code>).</li><li>Iterating a list gives <code>value</code> or <code>index, value</code>; iterating a map gives <code>key, value</code>.</li></ul>
+<h2 id="splat-expressions">Splat expressions</h2>
+<p><code>[*]</code> is shorthand for a <code>for</code> over a list:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">aws_instance.web[*].id          # same as [for i in aws_instance.web : i.id]   (count)</code></pre></div>
+<p>Splat works on <strong>lists</strong> (resources with <code>count</code>). Resources with <code>for_each</code> are <strong>maps</strong>, so use a <code>for</code> expression or <code>values()</code>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">values(aws_instance.web)[*].id</code></pre></div>
+<h2 id="built-in-functions">Built-in functions</h2>
+<p>You can't write your own functions in HCL, but there are over 100 built-in ones. (Providers can also ship functions, called as <code>provider::aws::arn_parse(...)</code>.) The ones exam questions love:</p>
+<div class="table"><table><thead><tr><th>Area</th><th>Functions</th></tr></thead><tbody><tr><td>Numbers</td><td><code>max</code>, <code>min</code>, <code>abs</code>, <code>ceil</code>, <code>floor</code></td></tr><tr><td>Strings</td><td><code>upper</code>, <code>lower</code>, <code>title</code>, <code>format</code>, <code>join</code>, <code>split</code>, <code>replace</code>, <code>trimspace</code>, <code>substr</code>, <code>startswith</code>, <code>endswith</code></td></tr><tr><td>Collections</td><td><code>length</code>, <code>element</code>, <code>index</code>, <code>contains</code>, <code>concat</code>, <code>distinct</code>, <code>flatten</code>, <code>sort</code>, <code>reverse</code>, <code>slice</code>, <code>keys</code>, <code>values</code>, <code>lookup</code>, <code>merge</code>, <code>zipmap</code>, <code>toset</code>, <code>tolist</code>, <code>tomap</code>, <code>setunion</code>, <code>range</code></td></tr><tr><td>Encoding</td><td><code>jsonencode</code>, <code>jsondecode</code>, <code>yamlencode</code>, <code>base64encode</code>, <code>base64decode</code></td></tr><tr><td>Files</td><td><code>file</code>, <code>templatefile</code>, <code>fileexists</code>, <code>fileset</code>, <code>filemd5</code>, <code>filesha256</code></td></tr><tr><td>Network</td><td><code>cidrsubnet</code>, <code>cidrhost</code>, <code>cidrnetmask</code></td></tr><tr><td>Type / errors</td><td><code>can</code>, <code>try</code>, <code>coalesce</code>, <code>one</code>, <code>type</code>, <code>nonsensitive</code>, <code>sensitive</code></td></tr><tr><td>Time</td><td><code>timestamp</code>, <code>formatdate</code>, <code>timeadd</code></td></tr></tbody></table></div>
+<p>Examples worth memorising:</p>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">&gt; max(5, 12, 9)
+12
+&gt; join(&quot;, &quot;, [&quot;a&quot;, &quot;b&quot;])
+&quot;a, b&quot;
+&gt; split(&quot;,&quot;, &quot;a,b,c&quot;)
+[&quot;a&quot;,&quot;b&quot;,&quot;c&quot;]
+&gt; lookup({ dev = &quot;t3.micro&quot; }, &quot;prod&quot;, &quot;t3.small&quot;)
+&quot;t3.small&quot;
+&gt; merge({ a = 1 }, { b = 2, a = 3 })
+{ a = 3, b = 2 }
+&gt; element([&quot;a&quot;, &quot;b&quot;, &quot;c&quot;], 4)
+&quot;b&quot;
+&gt; slice([&quot;a&quot;, &quot;b&quot;, &quot;c&quot;, &quot;d&quot;], 1, 3)
+[&quot;b&quot;,&quot;c&quot;]
+&gt; sort([&quot;10.0.5.0/24&quot;, &quot;10.0.0.0/24&quot;])
+[&quot;10.0.0.0/24&quot;,&quot;10.0.5.0/24&quot;]
+&gt; cidrsubnet(&quot;10.0.0.0/16&quot;, 8, 2)
+&quot;10.0.2.0/24&quot;
+&gt; try(var.config.optional_value, &quot;fallback&quot;)
+&quot;fallback&quot;
+&gt; coalesce(&quot;&quot;, null, &quot;first-non-empty&quot;)
+&quot;first-non-empty&quot;</code></pre></div>
+<p><code>element</code> wraps around (index 4 of a 3-item list is index 1). <code>merge</code> lets later maps win. (The real console prints lists over several lines, sometimes wrapped in <code>tolist(...)</code>; they're shortened above.)</p>
+<h2 id="terraform-console">terraform console</h2>
+<p>The fastest way to learn functions is to try them:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform console</code></pre></div>
+<p>It loads your configuration (variables, locals, even resources in state), so you can test real expressions. Type <code>exit</code> (or press <kbd>Ctrl</kbd>+<kbd>D</kbd>) to leave.</p>
+<h2 id="dynamic-blocks">dynamic blocks</h2>
+<p>Some arguments are <strong>nested blocks</strong> that repeat, such as the <code>ingress</code> blocks of an inline security group, or <code>setting</code> blocks. <code>dynamic</code> generates them from a collection:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;ingress_ports&quot; {
+  type    = list(number)
+  default = [22, 80, 443]
+}
+
+resource &quot;aws_security_group&quot; &quot;web&quot; {
+  name = &quot;dynamic-demo&quot;
+
+  dynamic &quot;ingress&quot; {                 # the name of the nested block to generate
+    for_each = var.ingress_ports
+    content {
+      from_port   = ingress.value     # iterator is named after the block
+      to_port     = ingress.value
+      protocol    = &quot;tcp&quot;
+      cidr_blocks = [&quot;0.0.0.0/0&quot;]
+    }
+  }
+}</code></pre></div>
+<ul><li><code>for_each</code> takes any list, set or map; <code>ingress.key</code> / <code>ingress.value</code> give the current element. Rename the iterator with <code>iterator = port</code>.</li><li><code>dynamic</code> only generates <strong>nested blocks</strong> inside a resource. To create several <strong>resources</strong>, use <code>count</code>/<code>for_each</code> on the resource itself.</li><li>Overusing <code>dynamic</code> makes code hard to read. Use it when the number of blocks really varies.</li></ul>
+<h2 id="summary">Summary</h2>
+<ul><li><code>cond ? a : b</code> for choices; <code>count = cond ? 1 : 0</code> for optional resources.</li><li><code>for</code> turns collections into new lists (<code>[...]</code>) or maps (<code>{ k =&gt; v }</code>), with optional <code>if</code>.</li><li><code>[*]</code> splat for lists (<code>count</code>); <code>for</code>/<code>values()</code> for maps (<code>for_each</code>).</li><li>Know the common functions; test them in <code>terraform console</code>.</li><li><code>dynamic</code> repeats <strong>nested blocks</strong>, not resources.</li></ul></article></div><div class="pager"><a href="07-data-sources.html">← Data sources</a><button class="done-btn" data-key="learn-8" type="button">Mark lesson as done</button><a class="go" href="../test/08-expressions-and-functions.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

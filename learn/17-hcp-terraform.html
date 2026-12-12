@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HCP Terraform: workspaces, projects, VCS &amp; policy · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="17">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 17</div><h1><span class="num">17</span>HCP Terraform: workspaces, projects, VCS &amp; policy</h1><p class="meta"><span class="lvl advanced">Advanced</span> · about 90 min · exam objectives: 8a, 8b, 8c, 8d</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>What HCP Terraform adds to the Terraform CLI</li><li>Organisations, <strong>projects</strong> and <strong>workspaces</strong>, and how variables and variable sets work</li><li>The three workflows: <strong>VCS-driven</strong>, <strong>CLI-driven</strong> (<code>cloud</code> block) and <strong>API-driven</strong></li><li>Execution modes: remote, local, agent</li><li>Collaboration and governance: teams, private registry, <strong>policy as code</strong> (Sentinel / OPA), run tasks, health assessments</li></ul>
+<h2 id="what-hcp-terraform-is">What HCP Terraform is</h2>
+<p><strong>HCP Terraform</strong> (formerly <em>Terraform Cloud</em>) is HashiCorp's hosted service for running Terraform as a team. <strong>Terraform Enterprise</strong> is the self-hosted edition with the same core features. Compared with the CLI on a laptop, it adds:</p>
+<ul><li><strong>Remote state</strong> storage with locking, encryption and version history</li><li><strong>Remote runs</strong>: plans and applies execute on HashiCorp-managed workers, so they're consistent and don't need credentials on laptops</li><li><strong>VCS integration</strong>: pull requests trigger <em>speculative plans</em>; merges trigger applies</li><li><strong>Access control</strong>: teams and permissions per project and workspace</li><li><strong>Private registry</strong> for modules and providers</li><li><strong>Policy as code</strong>, <strong>run tasks</strong>, <strong>cost estimation</strong>, <strong>health assessments</strong> and an audit trail</li></ul>
+<p>Plans and features change over time, so check the current HCP Terraform pricing page for what each tier includes.</p>
+<h2 id="organisations-projects-workspaces">Organisations, projects, workspaces</h2>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">Organization  (billing, teams, SSO, policies, private registry)
+ └── Project  (groups workspaces; team access can be granted per project)
+      └── Workspace  (one state + its variables + run history + settings)</code></pre></div>
+<p>A <strong>workspace</strong> in HCP Terraform is the unit of everything: one state file, its variables, its runs, its permissions and its VCS connection. It's <strong>not</strong> the same as a CLI workspace (topic 15). Typically you have one workspace per environment per component, e.g. <code>network-prod</code>, <code>app-dev</code>.</p>
+<p>A workspace can be connected to <strong>one</strong> VCS repository (optionally a sub-folder of it). One repository can feed several workspaces, for example the same code for dev and prod, using different variables or branches.</p>
+<h2 id="variables-and-variable-sets">Variables and variable sets</h2>
+<p>Each workspace has two kinds of variables:</p>
+<ul><li><strong>Terraform variables</strong>: set values for <code>variable</code> blocks (like a <code>.tfvars</code> file). Can be HCL (lists, maps).</li><li><strong>Environment variables</strong>: set in the run environment, e.g. <code>AWS_ACCESS_KEY_ID</code>, <code>TF_LOG</code>, or <code>TF_VAR_x</code>.</li></ul>
+<p>Either can be marked <strong>Sensitive</strong>: write-only in the UI and API, never shown again.</p>
+<p><strong>Variable sets</strong> share variables across many workspaces, for example one set of cloud credentials. A set can be applied <strong>globally</strong> (all workspaces in the organisation), to specific <strong>projects</strong>, or to specific <strong>workspaces</strong>. When several sources set the same variable, the most specific wins: workspace variables override variable sets (unless a set is marked as a <strong>priority</strong> variable set, which overrides everything), and a more narrowly scoped set beats a global one.</p>
+<p><strong>Dynamic provider credentials</strong> go one better: the workspace authenticates to AWS, Azure, GCP or Vault with short-lived <strong>OIDC</strong> tokens, so no static keys are stored at all.</p>
+<h2 id="the-three-workflows">The three workflows</h2>
+<p><strong>1. VCS-driven.</strong> Connect a workspace to a GitHub/GitLab/Bitbucket/Azure DevOps repo.</p>
+<ul><li>Opening a <strong>pull request</strong> runs a <strong>speculative plan</strong> (plan-only, can't be applied) and posts the result on the PR.</li><li><strong>Merging</strong> to the tracked branch triggers a normal run: plan → (policy checks) → apply, after manual confirmation unless <em>auto-apply</em> is on.</li></ul>
+<p><strong>2. CLI-driven.</strong> Keep using <code>terraform plan/apply</code> on your machine, but the run happens in HCP Terraform and the output streams back:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  cloud {
+    organization = &quot;acme&quot;
+    workspaces {
+      name = &quot;app-dev&quot;            # or: tags = [&quot;app&quot;]  to work with several workspaces
+    }
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform login       # opens a browser, creates an API token, saves it in credentials.tfrc.json
+terraform init        # connects to HCP Terraform (offers to migrate existing state)
+terraform plan        # runs remotely, output streamed to your terminal
+terraform apply</code></pre></div>
+<p>If the workspace is VCS-connected, <code>terraform apply</code> from the CLI is blocked (changes must come through the repository), but speculative <code>plan</code>s are allowed.</p>
+<p><strong>3. API-driven.</strong> A pipeline uploads a configuration version and starts runs through the HCP Terraform API, for tools that orchestrate Terraform themselves.</p>
+<h2 id="execution-modes">Execution modes</h2>
+<div class="table"><table><thead><tr><th>Mode</th><th>Where plan/apply run</th><th>State</th></tr></thead><tbody><tr><td><strong>Remote</strong> (default)</td><td>HCP Terraform workers</td><td>HCP Terraform</td></tr><tr><td><strong>Local</strong></td><td>your machine / your CI</td><td>HCP Terraform (used <strong>only</strong> as a state backend)</td></tr><tr><td><strong>Agent</strong></td><td>HCP Terraform agents you run in your own network (to reach private systems)</td><td>HCP Terraform</td></tr></tbody></table></div>
+<h2 id="a-run-s-stages">A run's stages</h2>
+<p><strong>Plan</strong> → <strong>cost estimation</strong> (optional) → <strong>policy checks</strong> → <strong>run tasks</strong> (optional, third-party checks) → <strong>apply</strong> (confirm, or auto-apply). Each stage is recorded with logs in the run history.</p>
+<h2 id="collaboration-and-governance">Collaboration and governance</h2>
+<div class="table"><table><thead><tr><th>Feature</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Teams &amp; permissions</strong></td><td>Grant read / plan / write / admin per workspace or project. Use SSO for identity</td></tr><tr><td><strong>Private registry</strong></td><td>Share modules (and providers) inside the organisation only, with versioning. Module source: <code>app.terraform.io/ORG/NAME/PROVIDER</code></td></tr><tr><td><strong>No-code modules</strong></td><td>Let people create workspaces from approved modules without writing Terraform</td></tr><tr><td><strong>Policy as code</strong></td><td><strong>Sentinel</strong> or <strong>OPA</strong> policies check every plan before apply</td></tr><tr><td><strong>Run tasks</strong></td><td>Send the plan to external tools (security scanners, cost tools, ticket systems) and wait for a pass/fail</td></tr><tr><td><strong>Run triggers</strong></td><td>When workspace A applies successfully, automatically queue a run in workspace B (e.g. network → app)</td></tr><tr><td><strong>Health assessments</strong></td><td>Scheduled <strong>drift detection</strong> and <strong>continuous validation</strong> (re-running <code>check</code> blocks and postconditions)</td></tr><tr><td><strong>Remote state sharing</strong></td><td>Choose which other workspaces may read this one's outputs (<code>tfe_outputs</code> / <code>terraform_remote_state</code>)</td></tr><tr><td><strong>Audit trail / Explorer</strong></td><td>Who ran what, when; organisation-wide view of workspaces, providers and modules</td></tr></tbody></table></div>
+<h2 id="policy-as-code-with-sentinel">Policy as code with Sentinel</h2>
+<p>Sentinel policies are written in the <strong>Sentinel</strong> language and grouped into <strong>policy sets</strong> attached to workspaces or projects. They read the plan (<code>tfplan</code>), configuration (<code>tfconfig</code>) and state (<code>tfstate</code>) through import libraries.</p>
+<div class="code"><div class="code-head"><span>Sentinel</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-sentinel">import &quot;tfplan/v2&quot; as tfplan
+
+ec2 = filter tfplan.resource_changes as _, rc {
+  rc.type is &quot;aws_instance&quot; and rc.change.actions contains &quot;create&quot;
+}
+
+main = rule {
+  all ec2 as _, i { i.change.after.instance_type in [&quot;t3.micro&quot;, &quot;t3.small&quot;] }
+}</code></pre></div>
+<p><strong>Enforcement levels:</strong></p>
+<div class="table"><table><thead><tr><th>Level</th><th>If the policy fails</th></tr></thead><tbody><tr><td><strong>advisory</strong></td><td>warning, the run continues</td></tr><tr><td><strong>soft-mandatory</strong></td><td>run stops, but an authorised user can <strong>override</strong> it</td></tr><tr><td><strong>hard-mandatory</strong></td><td>run stops, no override possible</td></tr></tbody></table></div>
+<p>OPA (Rego) policies are also supported, with <em>advisory</em> and <em>mandatory</em> levels. Policy checks run <strong>after the plan and before the apply</strong>, so non-compliant infrastructure is never created.</p>
+<h2 id="summary">Summary</h2>
+<ul><li>HCP Terraform = remote state + remote runs + VCS integration + access control + registry + governance. Terraform Enterprise = self-hosted.</li><li>Organisation → projects → workspaces; a workspace = one state + variables + runs; one VCS repo per workspace.</li><li>Variable sets share variables (global, project or workspace scope); sensitive variables are write-only.</li><li>Workflows: VCS-driven (speculative plans on PRs), CLI-driven (<code>cloud</code> block + <code>terraform login</code>), API-driven.</li><li>Execution modes: remote, local (state only), agent.</li><li>Sentinel enforcement: advisory → soft-mandatory (overridable) → hard-mandatory.</li></ul></article></div><div class="pager"><a href="16-debugging-and-testing.html">← Debugging &amp; testing</a><button class="done-btn" data-key="learn-17" type="button">Mark lesson as done</button><a class="go" href="../test/17-hcp-terraform.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

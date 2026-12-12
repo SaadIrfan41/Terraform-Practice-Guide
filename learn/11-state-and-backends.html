@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State, backends &amp; locking · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="11">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 11</div><h1><span class="num">11</span>State, backends &amp; locking</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 75 min · exam objectives: 2d, 6a, 6b, 6c</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Why Terraform needs state, and what's in it</li><li>The local backend and its limits</li><li>Remote state in S3 with native locking, step by step</li><li>State locking, <code>force-unlock</code>, and migrating state between backends</li><li>Backend block rules: no variables, partial configuration</li></ul>
+<h2 id="why-state-exists">Why state exists</h2>
+<p>State is Terraform's record of the infrastructure it manages, stored by default in <code>terraform.tfstate</code> (JSON). It does four jobs:</p>
+<ol><li><strong>Mapping:</strong> links each resource address in code (<code>aws_instance.web</code>) to a real object (<code>i-0abc123...</code>). Without it, Terraform couldn't know which real instance is "web".</li><li><strong>Metadata:</strong> remembers dependencies, so Terraform can destroy things in the right order even after you've deleted the code that described them.</li><li><strong>Performance:</strong> caches attribute values, so large configurations don't have to query everything every time (<code>-refresh=false</code> uses the cache only).</li><li><strong>Collaboration:</strong> a shared remote state lets a team work on the same infrastructure.</li></ol>
+<p>State also records a <code>serial</code> (incremented on every write) and a <code>lineage</code> (a unique ID for this state's history), which Terraform uses to refuse writing an older or unrelated state over a newer one.</p>
+<div class="callout warn"><p><strong>Warning:</strong> Never edit <code>terraform.tfstate</code> by hand. Use the <code>terraform state</code> commands (topic 12). And remember state contains secrets in plain text (topic 10).</p></div>
+<h2 id="the-local-backend">The local backend</h2>
+<p>With no backend configured, Terraform uses the <strong>local</strong> backend:</p>
+<ul><li>State lives in <code>terraform.tfstate</code> in the working directory; the previous version is kept in <code>terraform.tfstate.backup</code>.</li><li>It locks with a local file lock, but only on that machine.</li><li><strong>Problems for teams:</strong> the file lives on one laptop; nobody else can see or change the infrastructure safely; it's easy to lose; it holds secrets; and committing it to Git causes conflicts and leaks.</li></ul>
+<p>If you delete a local state file, the resources <strong>still exist in the cloud</strong>, but Terraform has forgotten them. The next plan wants to create everything again. Recover from <code>terraform.tfstate.backup</code>, or bring the resources back with <code>import</code> (topic 13).</p>
+<h2 id="remote-backends">Remote backends</h2>
+<p>A <strong>backend</strong> decides where state is stored. Remote backends keep state in shared, durable storage. Most support <strong>locking</strong> and <strong>encryption at rest</strong>.</p>
+<div class="table"><table><thead><tr><th>Backend</th><th>Storage</th><th>Locking</th></tr></thead><tbody><tr><td><code>s3</code></td><td>Amazon S3</td><td><code>use_lockfile = true</code> (S3-native, Terraform 1.10+). The older DynamoDB option is deprecated</td></tr><tr><td><code>azurerm</code></td><td>Azure Blob Storage</td><td>blob lease</td></tr><tr><td><code>gcs</code></td><td>Google Cloud Storage</td><td>yes</td></tr><tr><td>HCP Terraform (<code>cloud</code> block)</td><td>HashiCorp-hosted</td><td>yes, plus remote runs, history, access control</td></tr><tr><td><code>consul</code>, <code>pg</code>, <code>kubernetes</code>, <code>http</code></td><td>various</td><td>depends on the backend</td></tr></tbody></table></div>
+<h2 id="set-up-s3-remote-state">Set up S3 remote state</h2>
+<p><strong>1. Create the state bucket once</strong> (by hand or in a separate "bootstrap" configuration, never in the configuration that uses it):</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws s3api create-bucket --bucket learn-tfstate-&lt;your-initials&gt;-&lt;random&gt; --region us-east-1
+aws s3api put-bucket-versioning --bucket learn-tfstate-&lt;your-initials&gt;-&lt;random&gt; --versioning-configuration Status=Enabled</code></pre></div>
+<p>Versioning lets you recover earlier state versions. New buckets are already private and encrypted (SSE-S3) by default.</p>
+<p><strong>2. Add a backend block:</strong></p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&gt;= 1.12&quot;
+
+  backend &quot;s3&quot; {
+    bucket       = &quot;learn-tfstate-xy-12345&quot;
+    key          = &quot;projects/web/terraform.tfstate&quot;   # path inside the bucket
+    region       = &quot;us-east-1&quot;
+    encrypt      = true
+    use_lockfile = true                               # S3-native locking
+  }
+
+  required_providers {
+    aws = {
+      source  = &quot;hashicorp/aws&quot;
+      version = &quot;~&gt; 6.0&quot;
+    }
+  }
+}</code></pre></div>
+<p><strong>3. Initialise.</strong> If you already had local state, Terraform offers to copy it:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init</code></pre></div>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">Do you want to copy existing state to the new backend? Enter &quot;yes&quot; to copy...</code></pre></div>
+<p>Now <code>terraform.tfstate</code> in S3 is the source of truth. During <code>plan</code>/<code>apply</code> you'll briefly see a <code>&lt;key&gt;.tflock</code> object appear next to it: that's the lock.</p>
+<h2 id="state-locking">State locking</h2>
+<p>When a command might write state (<code>apply</code>, <code>destroy</code>, <code>import</code>, <code>state mv</code>, ...), Terraform first takes a <strong>lock</strong>. A second person running <code>apply</code> at the same time gets:</p>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">Error acquiring the state lock ... Lock Info: ID: 1b2c..., Who: alice@laptop, Operation: OperationTypeApply</code></pre></div>
+<p>Locking prevents two runs from writing state at once and corrupting it. Not every backend supports locking. Check the backend's docs.</p>
+<p>If a run crashed and left a stale lock, and you're <strong>sure</strong> no one else is running:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform force-unlock 1b2c...</code></pre></div>
+<p><code>-lock=false</code> disables locking for one command. Don't use it on shared state.</p>
+<h2 id="backend-block-rules">Backend block rules</h2>
+<ul><li>The <code>backend</code> block <strong>cannot use variables, locals or data sources</strong>. It's processed before anything else.</li><li>Use <strong>partial configuration</strong> to keep values out of code, for example different buckets per environment, or credentials:</li></ul>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  backend &quot;s3&quot; {}           # values supplied at init time
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init -backend-config=&quot;bucket=learn-tfstate-xy-12345&quot; -backend-config=&quot;key=web/terraform.tfstate&quot; -backend-config=&quot;region=us-east-1&quot;
+terraform init -backend-config=prod.s3.tfbackend</code></pre></div>
+<ul><li>A configuration has <strong>one</strong> backend (or one <code>cloud</code> block). Never both.</li><li>Changing backend settings requires <code>terraform init</code> again: <code>-migrate-state</code> to copy state to the new location, or <code>-reconfigure</code> to start fresh without copying.</li></ul>
+<h2 id="moving-state-between-backends">Moving state between backends</h2>
+<div class="table"><table><thead><tr><th>Change</th><th>Command</th></tr></thead><tbody><tr><td>Local → S3 (or S3 → another bucket)</td><td>edit the backend block, then <code>terraform init -migrate-state</code></td></tr><tr><td>Any backend → HCP Terraform</td><td>replace the backend with a <code>cloud</code> block, then <code>terraform init</code> (it offers to migrate)</td></tr><tr><td>Back to local</td><td>remove the backend block, then <code>terraform init -migrate-state</code></td></tr></tbody></table></div>
+<h2 id="the-cloud-block-preview-of-topic-17">The cloud block (preview of topic 17)</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  cloud {
+    organization = &quot;my-org&quot;
+    workspaces {
+      name = &quot;web-prod&quot;
+    }
+  }
+}</code></pre></div>
+<p>HCP Terraform stores state remotely with locking, encryption, version history and access control, and can also <em>run</em> plan/apply remotely.</p>
+<h2 id="summary">Summary</h2>
+<ul><li>State maps code to real objects, tracks dependencies, caches attributes and enables teamwork.</li><li>Local state is fine for learning; teams use a <strong>remote backend</strong> with <strong>locking</strong> and <strong>encryption</strong>.</li><li>S3 backend: versioned bucket + <code>encrypt = true</code> + <code>use_lockfile = true</code>.</li><li>Backend blocks can't use variables. Use <code>-backend-config</code> (partial configuration).</li><li>Change backends with <code>terraform init -migrate-state</code>; clear stale locks with <code>force-unlock</code>.</li></ul></article></div><div class="pager"><a href="10-sensitive-data.html">← Sensitive data</a><button class="done-btn" data-key="learn-11" type="button">Mark lesson as done</button><a class="go" href="../test/11-state-and-backends.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom conditions: validation, pre/postconditions &amp; checks · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="9">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 9</div><h1><span class="num">9</span>Custom conditions: validation, pre/postconditions &amp; checks</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 45 min · exam objectives: 4g</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li><code>validation</code> blocks to reject bad input values</li><li><code>precondition</code> and <code>postcondition</code> blocks to enforce assumptions around resources, data sources and outputs</li><li><code>check</code> blocks to verify infrastructure without blocking the run</li><li>When each one runs and what happens when it fails</li></ul>
+<h2 id="why-custom-conditions">Why custom conditions?</h2>
+<p>Type constraints (topic 6) only check <em>shape</em>: a string is a string. Custom conditions check <em>meaning</em>: is this a real AMI ID? Is the environment one we support? Did the instance really get a public IP? They turn confusing provider errors, or silent mistakes, into clear messages written by you.</p>
+<p>Every condition has the same two parts:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">condition     = &lt;expression that must be true&gt;
+error_message = &quot;A full sentence telling the user what is wrong.&quot;</code></pre></div>
+<h2 id="input-variable-validation">Input variable validation</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;environment&quot; {
+  type = string
+  validation {
+    condition     = contains([&quot;dev&quot;, &quot;test&quot;, &quot;prod&quot;], var.environment)
+    error_message = &quot;environment must be dev, test or prod.&quot;
+  }
+}
+
+variable &quot;ami_id&quot; {
+  type = string
+  validation {
+    condition     = can(regex(&quot;^ami-[0-9a-f]{8,17}$&quot;, var.ami_id))
+    error_message = &quot;ami_id must look like ami-0123456789abcdef0.&quot;
+  }
+}
+
+variable &quot;instance_count&quot; {
+  type = number
+  validation {
+    condition     = var.instance_count &gt;= 1 &amp;&amp; var.instance_count &lt;= 5
+    error_message = &quot;Between 1 and 5 instances, please.&quot;
+  }
+}</code></pre></div>
+<ul><li>Runs <strong>as soon as the value is known</strong>, before any resource is planned. A failed validation stops <code>plan</code>.</li><li>A variable can have <strong>several</strong> validation blocks; all must pass.</li><li><code>can(expr)</code> returns <code>false</code> instead of an error, which is perfect for <code>regex</code>. <code>try()</code> returns a fallback value.</li><li>Since Terraform 1.9 the condition can also refer to <strong>other variables, locals and data sources</strong>, not just itself:</li></ul>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;max_size&quot; {
+  type = number
+  validation {
+    condition     = var.max_size &gt;= var.min_size
+    error_message = &quot;max_size must be at least min_size.&quot;
+  }
+}</code></pre></div>
+<h2 id="preconditions-and-postconditions">Preconditions and postconditions</h2>
+<p>These live in a resource's (or data source's) <code>lifecycle</code> block, or in an <code>output</code> (precondition only).</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_ami&quot; &quot;app&quot; {
+  most_recent = true
+  owners      = [&quot;amazon&quot;]
+  filter {
+    name   = &quot;name&quot;
+    values = [&quot;al2023-ami-2023.*&quot;]
+  }
+}
+
+resource &quot;aws_instance&quot; &quot;app&quot; {
+  ami           = data.aws_ami.app.id
+  instance_type = var.instance_type
+
+  lifecycle {
+    precondition {                                   # checked BEFORE create/update
+      condition     = data.aws_ami.app.architecture == &quot;x86_64&quot;
+      error_message = &quot;The selected AMI must be x86_64 for t3 instance types.&quot;
+    }
+    postcondition {                                  # checked AFTER apply, using self
+      condition     = self.public_ip != &quot;&quot;
+      error_message = &quot;The instance did not get a public IP. Is the subnet public?&quot;
+    }
+  }
+}
+
+output &quot;app_url&quot; {
+  value = &quot;http://${aws_instance.app.public_ip}&quot;
+  precondition {
+    condition     = aws_instance.app.public_ip != &quot;&quot;
+    error_message = &quot;No public IP, so no URL.&quot;
+  }
+}</code></pre></div>
+<div class="table"><table><thead><tr><th></th><th><code>validation</code></th><th><code>precondition</code></th><th><code>postcondition</code></th><th><code>check</code></th></tr></thead><tbody><tr><td>Where</td><td><code>variable</code></td><td>resource / data / output</td><td>resource / data</td><td>top level</td></tr><tr><td>Checks</td><td>an input value</td><td>assumptions before acting</td><td>guarantees after acting (<code>self</code>)</td><td>overall health</td></tr><tr><td>On failure</td><td><strong>error</strong>, stops</td><td><strong>error</strong>, stops</td><td><strong>error</strong>, stops (resource already changed)</td><td><strong>warning</strong> only</td></tr></tbody></table></div>
+<p>Preconditions are evaluated during plan when their values are known, otherwise during apply before the change. A failed <strong>postcondition</strong> stops the run <em>after</em> the resource was changed. That prevents anything downstream from using a resource that doesn't meet its guarantee.</p>
+<h2 id="check-blocks">check blocks</h2>
+<p>A <code>check</code> block validates your infrastructure <strong>as a whole</strong>, outside any resource's lifecycle. Failures are <strong>warnings</strong>, so they never block a plan or apply. That makes them ideal for monitoring-style assertions.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">check &quot;website_up&quot; {
+  data &quot;http&quot; &quot;home&quot; {                     # a scoped data source, only used by this check
+    url = &quot;https://${aws_lb.web.dns_name}&quot;
+  }
+
+  assert {
+    condition     = data.http.home.status_code == 200
+    error_message = &quot;The website returned ${data.http.home.status_code}.&quot;
+  }
+}</code></pre></div>
+<p>Checks run at the end of every <code>plan</code> and <code>apply</code>. In HCP Terraform, <strong>health assessments</strong> re-run them on a schedule to detect problems continuously (topic 17).</p>
+<h2 id="which-one-should-i-use">Which one should I use?</h2>
+<ul><li><strong>Bad input from a user?</strong> → <code>validation</code></li><li><strong>"This resource only works if X is true"?</strong> → <code>precondition</code></li><li><strong>"After creating this, X must be true or the next steps will break"?</strong> → <code>postcondition</code></li><li><strong>"Tell me if the system is unhealthy, but don't block"?</strong> → <code>check</code></li></ul>
+<h2 id="summary">Summary</h2>
+<ul><li>Conditions = <code>condition</code> + <code>error_message</code>.</li><li><code>validation</code> checks variables early; since 1.9 it can reference other values.</li><li><code>precondition</code>/<code>postcondition</code> sit in <code>lifecycle</code> (preconditions also in <code>output</code>) and <strong>fail the run</strong>.</li><li><code>check</code> blocks only <strong>warn</strong>, and can include a scoped <code>data</code> block.</li></ul></article></div><div class="pager"><a href="08-expressions-and-functions.html">← Expressions &amp; functions</a><button class="done-btn" data-key="learn-9" type="button">Mark lesson as done</button><a class="go" href="../test/09-custom-conditions.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

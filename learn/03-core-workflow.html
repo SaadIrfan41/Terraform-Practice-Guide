@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The core workflow: init, fmt, validate, plan, apply, destroy · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="3">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 3</div><h1><span class="num">3</span>The core workflow: init, fmt, validate, plan, apply, destroy</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 60 min · exam objectives: 3b, 3c, 3d, 3e, 3f, 3g</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Exactly what <code>init</code>, <code>fmt</code>, <code>validate</code>, <code>plan</code>, <code>apply</code> and <code>destroy</code> do</li><li>How to read a plan: the <code>+</code>, <code>-</code>, <code>~</code> and <code>-/+</code> symbols</li><li>Saved plans, <code>-auto-approve</code>, <code>-target</code>, <code>-replace</code> and other options you'll be asked about</li><li>What's inside the <code>.terraform</code> folder and why it isn't committed to Git</li></ul>
+<p>Use the <code>first-ec2</code> configuration from topic 2 (or the challenge 2.3 version) for this lesson.</p>
+<h2 id="terraform-init">terraform init</h2>
+<p><code>init</code> prepares a working directory. Run it <strong>first</strong>, and again whenever you add a provider, add or change a module, or change the backend. It is safe to run repeatedly.</p>
+<p>What it does:</p>
+<ol><li><strong>Initialises the backend</strong>, where state is stored (local by default; topic 11).</li><li><strong>Downloads modules</strong> referenced by <code>module</code> blocks into <code>.terraform/modules</code>.</li><li><strong>Installs providers</strong> into <code>.terraform/providers</code>, choosing versions that satisfy your constraints.</li><li><strong>Creates or updates <code>.terraform.lock.hcl</code></strong>, the dependency lock file that records the exact provider versions and checksums chosen (topic 4).</li></ol>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init
+terraform init -upgrade             # pick the newest provider/module versions your constraints allow
+terraform init -reconfigure         # change backend settings, ignoring the old backend
+terraform init -migrate-state       # change backend and copy existing state to the new one</code></pre></div>
+<div class="table"><table><thead><tr><th>Commit to Git?</th><th></th></tr></thead><tbody><tr><td><code>.terraform/</code></td><td><strong>No</strong>: downloaded plugins and modules, recreated by <code>init</code></td></tr><tr><td><code>.terraform.lock.hcl</code></td><td><strong>Yes</strong>: so everyone gets the same provider versions</td></tr><tr><td><code>terraform.tfstate*</code></td><td><strong>No</strong>: may contain secrets; use a remote backend (topic 11)</td></tr></tbody></table></div>
+<div class="callout exam"><p><strong>Exam tip:</strong> <code>init</code> does <strong>not</strong> create any infrastructure and does <strong>not</strong> need cloud credentials for the provider download. It's also the only command that downloads providers and modules: <code>plan</code> never does.</p></div>
+<h2 id="terraform-fmt">terraform fmt</h2>
+<p><code>fmt</code> rewrites files into the standard style: two-space indents, aligned <code>=</code> signs, consistent spacing. It only changes <strong>layout</strong>, never meaning.</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform fmt              # format .tf files in the current folder
+terraform fmt -recursive   # include subfolders (e.g. modules/)
+terraform fmt -check       # change nothing; non-zero exit code if anything needs formatting (use in CI)
+terraform fmt -diff        # show what would change</code></pre></div>
+<p><code>fmt</code> works without <code>init</code> and without credentials. Teams run <code>terraform fmt -check -recursive</code> in their pipeline so badly formatted code can't be merged.</p>
+<h2 id="terraform-validate">terraform validate</h2>
+<p><code>validate</code> checks that the configuration is <strong>syntactically valid and internally consistent</strong>: correct block structure, known argument names, correct types, references that point at things that exist.</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform validate</code></pre></div>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">Success! The configuration is valid.</code></pre></div>
+<p>It does <strong>not</strong> contact AWS, so it can't tell you a bucket name is taken or an AMI doesn't exist. It needs <code>init</code> first (it uses the provider's schema to know valid arguments). The quickest workflow while writing code is <code>fmt</code> → <code>validate</code> → <code>plan</code>.</p>
+<h2 id="terraform-plan">terraform plan</h2>
+<p><code>plan</code> compares three things:</p>
+<ol><li>your <strong>configuration</strong> (what you want)</li><li>the <strong>state</strong> (what Terraform built last time)</li><li>the <strong>real world</strong>: plan <em>refreshes</em> by asking the provider for the current attributes of each resource in state</li></ol>
+<p>It then prints the actions needed to make the real world match your code. <strong>Nothing is changed.</strong></p>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">Terraform will perform the following actions:
+
+  # aws_instance.web will be created
+  + resource &quot;aws_instance&quot; &quot;web&quot; {
+      + ami           = &quot;ami-0f3c7d07486cad139&quot;
+      + instance_type = &quot;t3.micro&quot;
+      + id            = (known after apply)
+      ...
+    }
+
+Plan: 1 to add, 0 to change, 0 to destroy.</code></pre></div>
+<p>How to read the symbols:</p>
+<div class="table"><table><thead><tr><th>Symbol</th><th>Meaning</th></tr></thead><tbody><tr><td><code>+</code></td><td>create</td></tr><tr><td><code>-</code></td><td>destroy</td></tr><tr><td><code>~</code></td><td>update <strong>in place</strong> (the resource keeps its ID)</td></tr><tr><td><code>-/+</code></td><td><strong>replace</strong>: destroy then create (the argument can't be changed in place)</td></tr><tr><td><code>+/-</code></td><td>replace, creating the new one first (<code>create_before_destroy</code>, topic 5)</td></tr><tr><td><code>&lt;=</code></td><td>read (a data source read during apply)</td></tr></tbody></table></div>
+<p>In the plan detail, <code># forces replacement</code> marks the argument that causes a <code>-/+</code>. <code>(known after apply)</code> means the value is only known once the resource exists, such as IDs and IP addresses.</p>
+<p>Useful options:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -out=tfplan          # save the plan to a file
+terraform plan -destroy             # preview a destroy
+terraform plan -var=&quot;env=dev&quot;       # set a variable (topic 6)
+terraform plan -refresh-only        # only show drift between state and reality (topic 12)
+terraform plan -target=aws_instance.web   # limit to one resource (exceptional use only)</code></pre></div>
+<p><strong>Order and parallelism:</strong> Terraform builds a <strong>dependency graph</strong> from the references in your code and creates independent resources <strong>in parallel</strong> (10 at a time by default, <code>-parallelism=n</code> to change). Resources that depend on each other are created in order. The order of blocks in your files doesn't matter.</p>
+<h2 id="terraform-apply">terraform apply</h2>
+<p><code>apply</code> makes the changes. Run on its own, it <strong>creates a fresh plan, shows it, and asks for <code>yes</code></strong>:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform apply
+terraform apply -auto-approve        # skip the prompt (automation only!)
+terraform apply tfplan               # apply a saved plan exactly; no prompt, no re-plan</code></pre></div>
+<p>Saved plans are how pipelines guarantee that <strong>what was reviewed is what gets applied</strong>. If the state changed after the plan was saved, applying it fails with a "stale plan" error, and you plan again.</p>
+<p>During apply Terraform <strong>locks the state</strong> so nobody else can change it at the same time. Then it creates/updates/deletes resources in dependency order and writes the results to state as it goes. If something fails halfway, the resources that succeeded <strong>stay created and are recorded in state</strong>. Terraform does not roll back. Fix the problem and run <code>apply</code> again; it continues from where reality is.</p>
+<p>To force a resource to be rebuilt even though nothing changed in code (for example a broken server):</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform apply -replace=&quot;aws_instance.web&quot;</code></pre></div>
+<p>This replaced the old <code>terraform taint</code> command, which is deprecated.</p>
+<h2 id="terraform-destroy">terraform destroy</h2>
+<p><code>destroy</code> removes <strong>every resource in the current state</strong>, in reverse dependency order, after asking for confirmation:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform destroy
+terraform destroy -target=aws_instance.web   # just one resource (and what depends on it)
+terraform apply -destroy                     # same as terraform destroy</code></pre></div>
+<p>To permanently remove one resource, the normal way is to <strong>delete its block from the code</strong> and run <code>apply</code>: the plan shows <code>-</code> destroy. <code>-target</code> is for exceptional cases.</p>
+<h2 id="other-everyday-commands">Other everyday commands</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform show                # human-readable view of the state (or of a saved plan: terraform show tfplan)
+terraform output              # show outputs (topic 6)
+terraform state list          # list resources in state (topic 12)
+terraform providers           # which providers the configuration needs
+terraform -help               # and terraform &lt;command&gt; -help</code></pre></div>
+<h2 id="the-full-loop">The full loop</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init
+terraform fmt
+terraform validate
+terraform plan -out=tfplan
+terraform apply tfplan
+# ... later
+terraform destroy</code></pre></div>
+<h2 id="summary">Summary</h2>
+<div class="table"><table><thead><tr><th>Command</th><th>Changes infrastructure?</th><th>Needs init?</th><th>Contacts the provider API?</th></tr></thead><tbody><tr><td><code>init</code></td><td>No</td><td>n/a</td><td>No (downloads plugins from the registry)</td></tr><tr><td><code>fmt</code></td><td>No</td><td>No</td><td>No</td></tr><tr><td><code>validate</code></td><td>No</td><td>Yes</td><td>No</td></tr><tr><td><code>plan</code></td><td>No</td><td>Yes</td><td>Yes (refresh)</td></tr><tr><td><code>apply</code></td><td><strong>Yes</strong></td><td>Yes</td><td>Yes</td></tr><tr><td><code>destroy</code></td><td><strong>Yes</strong></td><td>Yes</td><td>Yes</td></tr></tbody></table></div></article></div><div class="pager"><a href="02-setup-and-first-config.html">← Setup &amp; first config</a><button class="done-btn" data-key="learn-3" type="button">Mark lesson as done</button><a class="go" href="../test/03-core-workflow.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

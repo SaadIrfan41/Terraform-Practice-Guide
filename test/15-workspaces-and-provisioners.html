@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: CLI workspaces &amp; provisioners · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="15">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 15</div><h1><span class="num">15</span>CLI workspaces &amp; provisioners</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (9 questions) · <a href="../learn/15-workspaces-and-provisioners.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><div class="callout warn"><p><strong>Cost:</strong> 15.2 creates an EC2 instance; destroy it when done. The rest is free.</p></div>
+<h3 id="challenge-15-1-three-workspaces-three-buckets">Challenge 15.1: Three workspaces, three buckets</h3>
+<p>Write one configuration that creates an S3 bucket named with the workspace (<code>c151-&lt;workspace&gt;-...</code>). Create workspaces <code>dev</code> and <code>test</code>, apply in each, and also try applying in <code>default</code>, where it should create <strong>nothing</strong>. Find the state files on disk. Then delete everything cleanly.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;this&quot; {
+  count         = terraform.workspace == &quot;default&quot; ? 0 : 1
+  bucket_prefix = &quot;c151-${terraform.workspace}-&quot;
+  force_destroy = true
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init
+terraform workspace new dev
+terraform apply
+terraform workspace new test
+terraform apply
+terraform workspace select default
+terraform plan          # No changes: count is 0</code></pre></div>
+<p>The states are at <code>terraform.tfstate.d/dev/terraform.tfstate</code> and <code>terraform.tfstate.d/test/terraform.tfstate</code>. Clean up:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform workspace select dev
+terraform destroy
+terraform workspace select test
+terraform destroy
+terraform workspace select default
+terraform workspace delete dev
+terraform workspace delete test</code></pre></div>
+<p>Deleting a workspace whose state still has resources fails unless you add <code>-force</code>, which would leave those resources running and forgotten.</p>
+</details>
+<h3 id="challenge-15-2-provisioners-on-windows-or-linux">Challenge 15.2: Provisioners on Windows or Linux</h3>
+<p>Create an EC2 instance and add:</p>
+<ol><li>a <code>local-exec</code> that writes the instance's <strong>private IP</strong> to <code>ips.txt</code> when it's created</li><li>a destroy-time <code>local-exec</code> that appends <code>destroyed &lt;instance id&gt;</code> to the same file</li></ol>
+<p>If you're on Windows, use the PowerShell interpreter. Apply, check the file, destroy, check again.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+
+  provisioner &quot;local-exec&quot; {
+    command = &quot;echo ${self.private_ip} &gt;&gt; ips.txt&quot;
+  }
+
+  provisioner &quot;local-exec&quot; {
+    when    = destroy
+    command = &quot;echo destroyed ${self.id} &gt;&gt; ips.txt&quot;
+  }
+}</code></pre></div>
+<p>On Windows, add to each provisioner:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">    interpreter = [&quot;PowerShell&quot;, &quot;-Command&quot;]</code></pre></div>
+<p><code>echo ... &gt;&gt; file</code> works in both PowerShell and bash. Destroy-time provisioners can only use <code>self</code>, not other resources or variables.</p>
+</details>
+<h3 id="challenge-15-3-what-gets-tainted">Challenge 15.3: What gets tainted?</h3>
+<p>Add a creation-time <code>local-exec</code> with <code>command = &quot;exit 1&quot;</code> to a <code>terraform_data</code> resource. Apply. What does <code>terraform state list</code> show, and what does the next <code>plan</code> want to do? Then change it to <code>on_failure = continue</code> and see the difference.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;terraform_data&quot; &quot;fail&quot; {
+  provisioner &quot;local-exec&quot; {
+    command = &quot;exit 1&quot;
+  }
+}</code></pre></div>
+<p>Apply errors. The resource is still in <code>terraform state list</code>, but <code>terraform state show terraform_data.fail</code> marks it <strong>tainted</strong>, and the next plan shows it <strong>must be replaced</strong>. With <code>on_failure = continue</code>, the apply succeeds and nothing is tainted.</p>
+</details>
+<h3 id="challenge-15-4-re-run-on-change-with-terraform-data">Challenge 15.4: Re-run on change with terraform_data</h3>
+<p>Create a folder <code>site/</code> with <code>index.html</code>, and an S3 bucket. Use <code>terraform_data</code> with a <code>local-exec</code> that runs <code>aws s3 sync</code> to upload the folder, and make it re-run <strong>only</strong> when <code>index.html</code> changes.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;site&quot; {
+  bucket_prefix = &quot;c154-site-&quot;
+  force_destroy = true
+}
+
+resource &quot;terraform_data&quot; &quot;sync&quot; {
+  triggers_replace = [filesha256(&quot;${path.module}/site/index.html&quot;)]
+
+  provisioner &quot;local-exec&quot; {
+    command = &quot;aws s3 sync ${path.module}/site s3://${aws_s3_bucket.site.bucket}/&quot;
+  }
+}</code></pre></div>
+<p>Apply: the sync runs. Apply again: no changes. Edit <code>index.html</code> and apply: <code>terraform_data.sync</code> is replaced and the sync runs again. For many files, <code>sha1(join(&quot;&quot;, [for f in fileset(&quot;site&quot;, &quot;**&quot;) : filesha256(&quot;site/${f}&quot;)]))</code> tracks the whole folder. (The pure-Terraform alternative is one <code>aws_s3_object</code> per file with <code>for_each = fileset(...)</code>.)</p>
+</details>
+<h3 id="challenge-15-5-choose-the-right-tool">Challenge 15.5: Choose the right tool</h3>
+<p>For each requirement, choose: <code>user_data</code>, a provisioner, <code>terraform_data</code>, a separate configuration, or a CLI workspace.</p>
+<ol><li>Install Nginx when an instance first boots.</li><li>Run a smoke-test script from your laptop after a load balancer is created.</li><li>Run a one-off database migration whenever the app version variable changes.</li><li>Production and development environments with different AWS accounts.</li><li>A temporary copy of the stack for testing a feature branch.</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><strong><code>user_data</code></strong> (or a pre-built image). No SSH needed.</li><li>A <strong><code>local-exec</code> provisioner</strong> on the load balancer (or a CI step after apply).</li><li><strong><code>terraform_data</code></strong> with <code>triggers_replace = [var.app_version]</code> and a <code>local-exec</code>.</li><li><strong>Separate configurations</strong> (or HCP Terraform workspaces) with separate credentials and state.</li><li>A <strong>CLI workspace</strong> is a reasonable fit.</li></ol>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="14-modules.html">← Modules</a><a class="go" href="../learn/16-debugging-and-testing.html">Next lesson: Debugging &amp; testing →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

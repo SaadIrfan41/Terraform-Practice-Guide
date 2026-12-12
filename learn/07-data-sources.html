@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data sources · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="7">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 7</div><h1><span class="num">7</span>Data sources</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 30 min · exam objectives: 4a</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>The difference between <code>resource</code> and <code>data</code> blocks</li><li>How to look up AMIs, VPCs, subnets, the current account and region</li><li>Generating JSON policies with <code>aws_iam_policy_document</code></li><li>Reading another configuration's outputs with <code>terraform_remote_state</code></li></ul>
+<h2 id="resource-vs-data">resource vs data</h2>
+<div class="table"><table><thead><tr><th></th><th><code>resource</code></th><th><code>data</code></th></tr></thead><tbody><tr><td>Purpose</td><td><strong>Create and manage</strong> an object</td><td><strong>Read</strong> information about an object that already exists (or compute something)</td></tr><tr><td>Lifecycle</td><td>Create, update, destroy</td><td>Read only, never changes or deletes anything</td></tr><tr><td>Address</td><td><code>aws_instance.web</code></td><td><code>data.aws_ami.al2023</code> (with the <code>data.</code> prefix)</td></tr><tr><td>In state</td><td>Yes</td><td>Yes, as a cached read result</td></tr></tbody></table></div>
+<p>A data source has <strong>filter/query arguments</strong> you set and <strong>attributes</strong> you read:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_ami&quot; &quot;al2023&quot; {
+  most_recent = true
+  owners      = [&quot;amazon&quot;]
+  filter {
+    name   = &quot;name&quot;
+    values = [&quot;al2023-ami-2023.*-x86_64&quot;]
+  }
+}
+
+resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id     # data.&lt;TYPE&gt;.&lt;NAME&gt;.&lt;ATTRIBUTE&gt;
+  instance_type = &quot;t3.micro&quot;
+}</code></pre></div>
+<p>This is why the course never hard-codes AMI IDs: they differ per region and change with every patch. The data source always returns the newest matching image.</p>
+<h2 id="when-are-data-sources-read">When are data sources read?</h2>
+<p>Normally during <strong>plan</strong>. If a data source's arguments depend on a value that's only known after apply (for example the ID of a VPC created in the same run), Terraform defers the read until apply, and the plan shows <code>&lt;= read (data resources)</code>.</p>
+<p>If nothing matches the query, most data sources <strong>fail the plan</strong> with an error (for example "Your query returned no results"). That's useful: you find out before anything is created.</p>
+<h2 id="useful-aws-data-sources">Useful AWS data sources</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_caller_identity&quot; &quot;current&quot; {}       # account_id, arn, user_id
+data &quot;aws_region&quot; &quot;current&quot; {}                # region name
+
+data &quot;aws_availability_zones&quot; &quot;available&quot; {
+  state = &quot;available&quot;
+}
+
+data &quot;aws_vpc&quot; &quot;default&quot; {
+  default = true
+}
+
+data &quot;aws_subnets&quot; &quot;default&quot; {
+  filter {
+    name   = &quot;vpc-id&quot;
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+data &quot;aws_ssm_parameter&quot; &quot;al2023&quot; {            # AWS publishes the latest AMI IDs in SSM
+  name = &quot;/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64&quot;
+}
+
+output &quot;facts&quot; {
+  value = {
+    account = data.aws_caller_identity.current.account_id
+    region  = data.aws_region.current.region
+    azs     = data.aws_availability_zones.available.names
+    subnets = data.aws_subnets.default.ids
+    ami     = nonsensitive(data.aws_ssm_parameter.al2023.value)
+  }
+}</code></pre></div>
+<p>A common pattern: a <strong>network team</strong> manages the VPC in its own configuration, and your <strong>application</strong> configuration looks it up by tag instead of creating it:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_vpc&quot; &quot;shared&quot; {
+  tags = { Name = &quot;shared-prod-vpc&quot; }
+}</code></pre></div>
+<h2 id="data-sources-that-compute-aws-iam-policy-document">Data sources that compute: aws_iam_policy_document</h2>
+<p>Some data sources don't call any API at all. <code>aws_iam_policy_document</code> turns HCL into a valid IAM JSON policy, which is easier to read, and Terraform validates the structure:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_iam_policy_document&quot; &quot;read_bucket&quot; {
+  statement {
+    actions   = [&quot;s3:GetObject&quot;, &quot;s3:ListBucket&quot;]
+    resources = [aws_s3_bucket.data.arn, &quot;${aws_s3_bucket.data.arn}/*&quot;]
+  }
+}
+
+resource &quot;aws_iam_policy&quot; &quot;read_bucket&quot; {
+  name   = &quot;read-data-bucket&quot;
+  policy = data.aws_iam_policy_document.read_bucket.json
+}</code></pre></div>
+<h2 id="reading-another-configuration-s-outputs">Reading another configuration's outputs</h2>
+<p><code>terraform_remote_state</code> reads the <strong>outputs</strong> of another configuration's state:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;terraform_remote_state&quot; &quot;network&quot; {
+  backend = &quot;s3&quot;
+  config = {
+    bucket = &quot;acme-terraform-state&quot;
+    key    = &quot;network/terraform.tfstate&quot;
+    region = &quot;us-east-1&quot;
+  }
+}
+
+resource &quot;aws_instance&quot; &quot;app&quot; {
+  subnet_id     = data.terraform_remote_state.network.outputs.private_subnet_id
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+}</code></pre></div>
+<p>It needs read access to that whole state file. Many teams prefer provider data sources (look the VPC up by tag) or, in HCP Terraform, the <code>tfe_outputs</code> data source, which exposes only outputs.</p>
+<h2 id="summary">Summary</h2>
+<ul><li><code>resource</code> = create and manage; <code>data</code> = read existing things or compute values.</li><li>Reference with <code>data.&lt;type&gt;.&lt;name&gt;.&lt;attribute&gt;</code>.</li><li>Data sources are read at plan time unless they depend on unknown values.</li><li>Use them to avoid hard-coded IDs (AMIs, VPCs, subnets, account IDs).</li><li><code>terraform_remote_state</code> reads another state's outputs.</li></ul></article></div><div class="pager"><a href="06-variables-outputs-locals.html">← Variables &amp; outputs</a><button class="done-btn" data-key="learn-7" type="button">Mark lesson as done</button><a class="go" href="../test/07-data-sources.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

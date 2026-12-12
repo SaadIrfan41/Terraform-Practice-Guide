@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sensitive data &amp; secrets · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="10">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 10</div><h1><span class="num">10</span>Sensitive data &amp; secrets</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 45 min · exam objectives: 4h</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>What <code>sensitive = true</code> does, and what it does <strong>not</strong> do</li><li>Why state is the real risk, and how to protect it</li><li>Where secrets should come from: environment variables, HCP Terraform, Vault, AWS Secrets Manager</li><li><strong>Ephemeral</strong> values and <strong>write-only</strong> arguments, which keep secrets out of state entirely</li></ul>
+<h2 id="sensitive-hides-values-on-screen-only">sensitive: hides values on screen only</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;db_password&quot; {
+  type      = string
+  sensitive = true
+}
+
+output &quot;connection_string&quot; {
+  value     = &quot;postgres://admin:${var.db_password}@${aws_db_instance.main.address}&quot;
+  sensitive = true          # required: an output built from a sensitive value must be marked sensitive
+}</code></pre></div>
+<p>Marking a value sensitive:</p>
+<ul><li>shows it as <code>(sensitive value)</code> in <code>plan</code>, and as <code>&lt;sensitive&gt;</code> in the <code>apply</code> summary and in <code>terraform output</code></li><li><strong>spreads</strong>: anything derived from it is treated as sensitive too, and an output that uses it fails unless it's also marked <code>sensitive = true</code></li><li>does <strong>not</strong> encrypt it, and does <strong>not</strong> keep it out of the <strong>state file</strong> or a saved plan file</li></ul>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">$ terraform output
+connection_string = &lt;sensitive&gt;
+$ terraform output connection_string
+&quot;postgres://admin:s3cret@...&quot;</code></pre></div>
+<p>Asking for a single output by name, or using <code>-json</code>/<code>-raw</code>, <strong>does reveal</strong> the value. <code>sensitive</code> protects against accidental display, in logs and CI output, not against someone with access to state.</p>
+<p>Functions: <code>sensitive(x)</code> marks any value sensitive; <code>nonsensitive(x)</code> removes the mark (only when you're sure it's safe, such as a hash).</p>
+<h2 id="state-contains-secrets">State contains secrets</h2>
+<p>Terraform stores <strong>every attribute</strong> of every resource in state, including database passwords, private keys and access keys created by resources like <code>aws_iam_access_key</code>, <code>tls_private_key</code> and <code>random_password</code>. So:</p>
+<ul><li><strong>Treat state as sensitive.</strong> Never commit <code>terraform.tfstate</code> to Git.</li><li>Use a <strong>remote backend</strong> that encrypts at rest and controls access: S3 with encryption and a tight bucket policy, or HCP Terraform, which encrypts state and controls access per team.</li><li>Limit who can read state. Anyone who can read it can read every secret in it.</li><li>Saved plan files (<code>-out=tfplan</code>) also contain values. Treat them like state.</li></ul>
+<h2 id="where-secrets-should-come-from">Where secrets should come from</h2>
+<p>Never hard-code secrets in <code>.tf</code> files or committed <code>.tfvars</code> files. Better sources, roughly from simplest to best:</p>
+<div class="table"><table><thead><tr><th>Source</th><th>How</th></tr></thead><tbody><tr><td>Environment variable</td><td><code>TF_VAR_db_password</code> set in your shell or CI secret store</td></tr><tr><td>HCP Terraform variable</td><td>Workspace or variable-set variable marked <strong>Sensitive</strong> (write-only in the UI)</td></tr><tr><td>Secrets manager</td><td>Read at run time from <strong>HashiCorp Vault</strong> (<code>vault</code> provider) or <strong>AWS Secrets Manager</strong></td></tr><tr><td>Let the service generate it</td><td>e.g. <code>manage_master_user_password = true</code> on RDS: AWS creates and stores the password in Secrets Manager, and Terraform never sees it</td></tr></tbody></table></div>
+<p><strong>HashiCorp Vault</strong> is the tool the exam expects you to know: a central secrets store that can also issue <strong>dynamic, short-lived credentials</strong> (a database user or AWS keys that expire after an hour). Terraform's <code>vault</code> provider reads secrets from it.</p>
+<h2 id="ephemeral-values-terraform-1-10">Ephemeral values (Terraform 1.10+)</h2>
+<p>Ephemeral values exist only <strong>during a single run</strong>. They are <strong>never written to state or plan files</strong>.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;db_password&quot; {
+  type      = string
+  sensitive = true
+  ephemeral = true          # available during plan/apply only
+}
+
+ephemeral &quot;random_password&quot; &quot;db&quot; {   # an ephemeral resource: generated, used, never stored
+  length = 20
+}
+
+ephemeral &quot;aws_secretsmanager_secret_version&quot; &quot;db&quot; {
+  secret_id = &quot;prod/db/password&quot;
+}</code></pre></div>
+<p>Ephemeral values may only be used in places that don't persist them: provider configuration, other ephemeral values, <code>locals</code>, and <strong>write-only arguments</strong>. Terraform errors if you try to put one in a normal resource argument.</p>
+<h2 id="write-only-arguments-terraform-1-11">Write-only arguments (Terraform 1.11+)</h2>
+<p>Some resource arguments are <strong>write-only</strong>: Terraform sends the value to the API but never stores it in state. They usually end in <code>_wo</code> and come with a <code>_wo_version</code> argument that you bump to send a new value:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_db_instance&quot; &quot;main&quot; {
+  identifier          = &quot;learn-db&quot;
+  engine              = &quot;postgres&quot;
+  instance_class      = &quot;db.t4g.micro&quot;
+  allocated_storage   = 20
+  username            = &quot;app&quot;
+  password_wo         = ephemeral.random_password.db.result   # never saved in state
+  password_wo_version = 1                                     # change to 2 to rotate
+  skip_final_snapshot = true
+}</code></pre></div>
+<p>Because Terraform doesn't keep the value, it can't detect when it changes. That's why you bump the version number.</p>
+<div class="callout exam"><p><strong>Exam tip:</strong> Know the ladder: <code>sensitive</code> hides values in output but they <strong>are</strong> in state → <strong>ephemeral</strong> values and <strong>write-only</strong> arguments keep them <strong>out</strong> of state → a <strong>secrets manager</strong> (Vault) or the cloud service generates and stores them, so Terraform never handles them.</p></div>
+<h2 id="other-good-habits">Other good habits</h2>
+<ul><li>Add <code>*.tfvars</code> that hold secrets, <code>*.tfstate*</code>, <code>.terraform/</code> and plan files to <code>.gitignore</code>.</li><li>Use short-lived credentials for Terraform itself: IAM roles, <code>aws sso login</code>, or HCP Terraform <strong>dynamic provider credentials</strong> (OIDC) instead of long-lived access keys.</li><li>Debug logs (<code>TF_LOG</code>, topic 16) can contain secrets. Don't paste them publicly.</li></ul>
+<h2 id="summary">Summary</h2>
+<ul><li><code>sensitive</code> = hidden on screen; still stored in state and plan files.</li><li>State is a secret: remote backend, encryption, access control, never in Git.</li><li>Get secrets from env vars, HCP Terraform sensitive variables, Vault or AWS Secrets Manager.</li><li><code>ephemeral</code> variables/resources and <code>_wo</code> write-only arguments keep secrets out of state.</li></ul></article></div><div class="pager"><a href="09-custom-conditions.html">← Custom conditions</a><button class="done-btn" data-key="learn-10" type="button">Mark lesson as done</button><a class="go" href="../test/10-sensitive-data.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

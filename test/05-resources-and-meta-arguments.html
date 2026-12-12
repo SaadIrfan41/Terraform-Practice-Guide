@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Resources, references, dependencies &amp; meta-arguments · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="5">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 5</div><h1><span class="num">5</span>Resources, references, dependencies &amp; meta-arguments</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (18 questions) · <a href="../learn/05-resources-and-meta-arguments.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><div class="callout warn"><p><strong>Cost:</strong> Challenge 5.2 creates EC2 instances. Destroy after each challenge. VPCs, subnets, security groups and IAM users are free.</p></div>
+<h3 id="challenge-5-1-build-a-small-network">Challenge 5.1: Build a small network</h3>
+<p>Write a configuration that creates:</p>
+<ul><li>a VPC <code>10.20.0.0/16</code> named <code>c51-vpc</code></li><li>a public subnet <code>10.20.1.0/24</code> in <code>us-east-1a</code> with public IPs on launch</li><li>an internet gateway, a route table with a default route (<code>0.0.0.0/0</code>) to it, and the association to the subnet</li><li>a security group allowing inbound TCP 22 and 80 from anywhere, and all outbound traffic</li></ul>
+<p>Don't use <code>depends_on</code>. Then run <code>terraform graph</code> and paste the output into <a href="https://dreampuf.github.io/GraphvizOnline/" target="_blank" rel="noopener">a Graphviz viewer</a> to see the dependency graph.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_vpc&quot; &quot;main&quot; {
+  cidr_block = &quot;10.20.0.0/16&quot;
+  tags       = { Name = &quot;c51-vpc&quot; }
+}
+
+resource &quot;aws_subnet&quot; &quot;public&quot; {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = &quot;10.20.1.0/24&quot;
+  availability_zone       = &quot;us-east-1a&quot;
+  map_public_ip_on_launch = true
+  tags                    = { Name = &quot;c51-public&quot; }
+}
+
+resource &quot;aws_internet_gateway&quot; &quot;igw&quot; {
+  vpc_id = aws_vpc.main.id
+}
+
+resource &quot;aws_route_table&quot; &quot;public&quot; {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = &quot;0.0.0.0/0&quot;
+    gateway_id = aws_internet_gateway.igw.id
+  }
+}
+
+resource &quot;aws_route_table_association&quot; &quot;public&quot; {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+
+resource &quot;aws_security_group&quot; &quot;web&quot; {
+  name   = &quot;c51-web&quot;
+  vpc_id = aws_vpc.main.id
+}
+
+resource &quot;aws_vpc_security_group_ingress_rule&quot; &quot;ssh&quot; {
+  security_group_id = aws_security_group.web.id
+  cidr_ipv4         = &quot;0.0.0.0/0&quot;
+  from_port         = 22
+  to_port           = 22
+  ip_protocol       = &quot;tcp&quot;
+}
+
+resource &quot;aws_vpc_security_group_ingress_rule&quot; &quot;http&quot; {
+  security_group_id = aws_security_group.web.id
+  cidr_ipv4         = &quot;0.0.0.0/0&quot;
+  from_port         = 80
+  to_port           = 80
+  ip_protocol       = &quot;tcp&quot;
+}
+
+resource &quot;aws_vpc_security_group_egress_rule&quot; &quot;all&quot; {
+  security_group_id = aws_security_group.web.id
+  cidr_ipv4         = &quot;0.0.0.0/0&quot;
+  ip_protocol       = &quot;-1&quot;
+}</code></pre></div>
+<p>Every ordering comes from a reference, so no <code>depends_on</code> is needed. In the graph, everything points back to <code>aws_vpc.main</code>. Keep this configuration for 5.2.</p>
+</details>
+<h3 id="challenge-5-2-count-then-for-each">Challenge 5.2: count, then for_each</h3>
+<ol><li>Add <strong>two</strong> web servers to the 5.1 network with <code>count</code>, named <code>web-0</code> and <code>web-1</code>, installing a web page with <code>user_data</code>. Output their public IPs as a list.</li><li>Rewrite it with <code>for_each</code> over <code>toset([&quot;blue&quot;, &quot;green&quot;])</code>, named <code>web-blue</code> and <code>web-green</code>. Output a map of name → public IP.</li><li>With the <code>for_each</code> version applied, remove <code>&quot;blue&quot;</code> and plan. What's destroyed? What would <code>count</code> have done if you removed the <strong>first</strong> of two elements?</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_ami&quot; &quot;al2023&quot; {
+  most_recent = true
+  owners      = [&quot;amazon&quot;]
+  filter {
+    name   = &quot;name&quot;
+    values = [&quot;al2023-ami-2023.*-x86_64&quot;]
+  }
+}
+
+resource &quot;aws_instance&quot; &quot;web&quot; {
+  for_each               = toset([&quot;blue&quot;, &quot;green&quot;])
+  ami                    = data.aws_ami.al2023.id
+  instance_type          = &quot;t3.micro&quot;
+  subnet_id              = aws_subnet.public.id
+  vpc_security_group_ids = [aws_security_group.web.id]
+  user_data              = &lt;&lt;-EOT
+    #!/bin/bash
+    dnf install -y httpd
+    echo &quot;&lt;h1&gt;Hello from ${each.key}&lt;/h1&gt;&quot; &gt; /var/www/html/index.html
+    systemctl enable --now httpd
+  EOT
+  tags = { Name = &quot;web-${each.key}&quot; }
+}
+
+output &quot;web_ips&quot; {
+  value = { for k, i in aws_instance.web : k =&gt; i.public_ip }
+}</code></pre></div>
+<p>The <code>count</code> version uses <code>count = 2</code>, <code>&quot;web-${count.index}&quot;</code>, and <code>value = aws_instance.web[*].public_ip</code>.</p>
+<p>Removing <code>&quot;blue&quot;</code> destroys only <code>aws_instance.web[&quot;blue&quot;]</code>. With <code>count = 2</code> over a list <code>[&quot;blue&quot;,&quot;green&quot;]</code>, removing <code>&quot;blue&quot;</code> makes <code>green</code> move from index 1 to index 0, so Terraform would <strong>change <code>web[0]</code></strong> (its tag and user data now say "green") and destroy <code>web[1]</code>. The real "blue" server stays, relabelled as green, which is exactly the confusion <code>for_each</code> avoids. Open the IPs in a browser to see the page, then <code>destroy</code>.</p>
+</details>
+<h3 id="challenge-5-3-protect-something-important">Challenge 5.3: Protect something important</h3>
+<p>Create an S3 bucket with <code>prevent_destroy = true</code>. Run <code>terraform destroy</code>. What happens? Then remove the protection properly and destroy it.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;important&quot; {
+  bucket_prefix = &quot;c53-important-&quot;
+  lifecycle {
+    prevent_destroy = true
+  }
+}</code></pre></div>
+<p><code>destroy</code> fails with <strong>"Instance cannot be destroyed"</strong>, since the resource has <code>lifecycle.prevent_destroy</code> set. Change it to <code>false</code> (or delete the <code>lifecycle</code> block), then <code>terraform destroy</code> works.</p>
+</details>
+<h3 id="challenge-5-4-zero-downtime-replacement">Challenge 5.4: Zero-downtime replacement</h3>
+<p>Using one EC2 instance, change <code>ami</code> to another AMI and look at the plan. Then add <code>create_before_destroy = true</code> and plan again. What symbol changes, and why might <code>create_before_destroy</code> fail on resources with a fixed <code>name</code>?</p>
+<details><summary>Show solution</summary>
+<p>Without it the plan shows <code>-/+</code> (destroy, then create). With it the plan shows <code>+/-</code> (create, then destroy). For resources with a unique fixed name, such as a security group <code>name = &quot;web&quot;</code> or an IAM role, the new one can't be created while the old one still holds the name. Use <code>name_prefix</code> instead of <code>name</code> where the resource supports it.</p>
+</details>
+<h3 id="challenge-5-5-a-hidden-dependency">Challenge 5.5: A hidden dependency</h3>
+<p>Create an S3 bucket and an <code>aws_s3_object</code> that uploads a file to it. Then create a second, separate <code>aws_s3_bucket</code> called <code>reports</code> that must <strong>only be created after the object is uploaded</strong>, without referencing the object. How do you express that?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;data&quot; {
+  bucket_prefix = &quot;c55-data-&quot;
+  force_destroy = true
+}
+
+resource &quot;aws_s3_object&quot; &quot;readme&quot; {
+  bucket  = aws_s3_bucket.data.id
+  key     = &quot;README.txt&quot;
+  content = &quot;hello&quot;
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;reports&quot; {
+  bucket_prefix = &quot;c55-reports-&quot;
+  force_destroy = true
+  depends_on    = [aws_s3_object.readme]   # hidden dependency: nothing referenced
+}</code></pre></div>
+<p>The object → data bucket dependency is implicit (<code>bucket = aws_s3_bucket.data.id</code>). The reports bucket needs <code>depends_on</code>.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="04-providers-and-lock-file.html">← Providers &amp; lock file</a><a class="go" href="../learn/06-variables-outputs-locals.html">Next lesson: Variables &amp; outputs →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

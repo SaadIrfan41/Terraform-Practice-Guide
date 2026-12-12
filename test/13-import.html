@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Importing existing infrastructure · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="13">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 13</div><h1><span class="num">13</span>Importing existing infrastructure</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (11 questions) · <a href="../learn/13-import.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>You'll create some "legacy" resources by hand with the AWS CLI, then adopt them with Terraform. Buckets and security groups are free.</p>
+<h3 id="challenge-13-1-generate-configuration-for-a-bucket">Challenge 13.1: Generate configuration for a bucket</h3>
+<ol><li>Create a bucket outside Terraform: <code>aws s3api create-bucket --bucket c131-legacy-&lt;random&gt; --region us-east-1</code>, and add a tag <code>Owner=ops</code> in the console.</li><li>In an empty Terraform folder, import it into <code>aws_s3_bucket.legacy</code> with an import block and <strong>generated</strong> configuration.</li><li>Clean up the generated code, apply, and confirm the next plan shows no changes.</li></ol>
+<details><summary>Show solution</summary>
+<p><code>import.tf</code></p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">import {
+  to = aws_s3_bucket.legacy
+  id = &quot;c131-legacy-48213&quot;
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init
+terraform plan -generate-config-out=generated.tf</code></pre></div>
+<p><code>generated.tf</code> contains something like:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;legacy&quot; {
+  bucket              = &quot;c131-legacy-48213&quot;
+  bucket_prefix       = null
+  force_destroy       = false
+  object_lock_enabled = false
+  tags = {
+    Owner = &quot;ops&quot;
+  }
+  tags_all = {
+    Owner = &quot;ops&quot;
+  }
+}</code></pre></div>
+<p>Remove the <code>null</code> arguments and <code>tags_all</code> (it's computed), keep <code>bucket</code> and <code>tags</code>, then:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan     # 1 to import, 0 to add, 0 to change, 0 to destroy
+terraform apply
+terraform plan     # No changes.</code></pre></div>
+</details>
+<h3 id="challenge-13-2-the-classic-command">Challenge 13.2: The classic command</h3>
+<p>Create a security group by hand:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws ec2 create-security-group --group-name c132-legacy --description &quot;legacy sg&quot;</code></pre></div>
+<p>Import it with the <strong><code>terraform import</code> command</strong> into <code>aws_security_group.legacy</code>. What do you need before the command works?</p>
+<details><summary>Show solution</summary>
+<p>The resource block must exist first, otherwise the command fails ("resource address does not exist in the configuration"):</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_security_group&quot; &quot;legacy&quot; {
+  name        = &quot;c132-legacy&quot;
+  description = &quot;legacy sg&quot;
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform import aws_security_group.legacy sg-0123456789abcdef0
+terraform plan</code></pre></div>
+<p>Use the group ID printed by <code>create-security-group</code> (or from <code>aws ec2 describe-security-groups --group-names c132-legacy</code>). Note the import happened <strong>immediately</strong>, with no plan to review. If the plan then shows changes (for example to egress rules), adjust the code until it shows none.</p>
+</details>
+<h3 id="challenge-13-3-bulk-import">Challenge 13.3: Bulk import</h3>
+<p>Create three buckets by hand (<code>c133-a-&lt;n&gt;</code>, <code>c133-b-&lt;n&gt;</code>, <code>c133-c-&lt;n&gt;</code>) and import all three with <strong>one</strong> <code>import</code> block and <code>for_each</code>.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">locals {
+  buckets = {
+    a = &quot;c133-a-48213&quot;
+    b = &quot;c133-b-48213&quot;
+    c = &quot;c133-c-48213&quot;
+  }
+}
+
+import {
+  for_each = local.buckets
+  to       = aws_s3_bucket.this[each.key]
+  id       = each.value
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;this&quot; {
+  for_each      = local.buckets
+  bucket        = each.value
+  force_destroy = true
+}</code></pre></div>
+<p><code>plan</code> shows <strong>3 to import</strong>. Note <code>force_destroy = true</code> will show as an in-place change (it's a Terraform-only setting); that's fine. Apply, then <code>terraform destroy</code> removes all three buckets, plus the ones from 13.1 and 13.2 if they're still in that configuration.</p>
+</details>
+<h3 id="challenge-13-4-import-or-not">Challenge 13.4: Import or not?</h3>
+<p>For each situation, say whether importing is the right tool:</p>
+<ol><li>A VPC another team manages, which you only need to reference.</li><li>40 IAM users created by a script last year, which you now want to manage in code.</li><li>Your local state file was lost; the 3 instances it managed still exist.</li><li>You want to copy an existing bucket's settings to create a <strong>new</strong> identical bucket.</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><strong>No</strong>: use a <strong>data source</strong>. Importing would make two configurations manage the same VPC.</li><li><strong>Yes</strong>: an import block with <code>for_each</code>.</li><li><strong>Yes</strong>: import them back into a fresh state (and add a remote backend afterwards).</li><li><strong>No</strong>: importing adopts <em>that</em> bucket. Write a new resource (you could use <code>-generate-config-out</code> output as a starting point, with a new name and no import block).</li></ol>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="12-drift-and-refactoring.html">← Drift &amp; refactoring</a><a class="go" href="../learn/14-modules.html">Next lesson: Modules →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

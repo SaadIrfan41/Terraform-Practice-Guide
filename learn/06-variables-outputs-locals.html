@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Variables, outputs, locals &amp; types · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="6">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 6</div><h1><span class="num">6</span>Variables, outputs, locals &amp; types</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 75 min · exam objectives: 4c, 4d</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Declare <strong>input variables</strong> with types, defaults, descriptions and <code>nullable</code></li><li>Every way to set a variable, and the <strong>precedence</strong> order</li><li><strong>Complex types</strong>: list, set, map, object, tuple, and <code>optional()</code> attributes</li><li><strong>Outputs</strong>, and <strong>locals</strong> for computed values</li></ul>
+<h2 id="input-variables">Input variables</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;instance_type&quot; {
+  description = &quot;EC2 instance type for the web servers&quot;
+  type        = string
+  default     = &quot;t3.micro&quot;
+}
+
+variable &quot;instance_count&quot; {
+  type    = number
+  default = 2
+}
+
+variable &quot;environment&quot; {
+  type        = string
+  description = &quot;dev, test or prod&quot;   # no default = required
+}</code></pre></div>
+<p>Use them with <code>var.&lt;name&gt;</code>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  count         = var.instance_count
+  instance_type = var.instance_type
+  ami           = data.aws_ami.al2023.id
+  tags          = { Name = &quot;web-${var.environment}-${count.index}&quot; }
+}</code></pre></div>
+<p>Variable block arguments:</p>
+<div class="table"><table><thead><tr><th>Argument</th><th>Meaning</th></tr></thead><tbody><tr><td><code>type</code></td><td>Type constraint. Terraform converts values where it can (<code>&quot;5&quot;</code> → <code>5</code> for a number) and errors otherwise</td></tr><tr><td><code>default</code></td><td>Makes the variable optional</td></tr><tr><td><code>description</code></td><td>Documentation, shown in prompts and in module docs</td></tr><tr><td><code>validation</code></td><td>Custom rules (topic 9)</td></tr><tr><td><code>sensitive</code></td><td>Hide the value in CLI output (topic 10)</td></tr><tr><td><code>nullable</code></td><td><code>false</code> = <code>null</code> is not allowed (the default is used instead)</td></tr><tr><td><code>ephemeral</code></td><td>Value is never stored in state or plan (topic 10)</td></tr></tbody></table></div>
+<p>A variable without a default is <strong>required</strong>. If you don't provide it, <code>plan</code> asks for it interactively (or fails with <code>-input=false</code>).</p>
+<h2 id="setting-variable-values-and-precedence">Setting variable values, and precedence</h2>
+<p>From <strong>lowest to highest</strong> priority. Later wins:</p>
+<ol><li><code>default</code> in the variable block</li><li>Environment variables <code>TF_VAR_&lt;name&gt;</code></li><li><code>terraform.tfvars</code> (loaded automatically)</li><li><code>terraform.tfvars.json</code> (loaded automatically)</li><li><code>*.auto.tfvars</code> / <code>*.auto.tfvars.json</code> (loaded automatically, in alphabetical order)</li><li><code>-var-file=FILE</code> and <code>-var=&quot;name=value&quot;</code> on the command line, in the order given (later wins)</li></ol>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl"># terraform.tfvars
+environment    = &quot;dev&quot;
+instance_count = 1</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -var-file=&quot;prod.tfvars&quot;
+terraform plan -var=&quot;instance_type=t3.small&quot;</code></pre></div>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">$env:TF_VAR_environment = &quot;dev&quot;</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">export TF_VAR_environment=dev</code></pre></div>
+<div class="callout exam"><p><strong>Exam tip:</strong> Environment variables must be named exactly <code>TF_VAR_</code> + the variable name (case matters on Linux/macOS). A file named <code>prod.tfvars</code> is <strong>not</strong> loaded automatically. Only <code>terraform.tfvars</code> and <code>*.auto.tfvars</code> are; others need <code>-var-file</code>.</p></div>
+<h2 id="types">Types</h2>
+<p><strong>Primitive:</strong> <code>string</code>, <code>number</code>, <code>bool</code>.</p>
+<p><strong>Collections</strong> (all elements the same type):</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;azs&quot; {
+  type    = list(string)                  # ordered, duplicates allowed: var.azs[0]
+  default = [&quot;us-east-1a&quot;, &quot;us-east-1b&quot;]
+}
+
+variable &quot;admins&quot; {
+  type    = set(string)                   # unordered, unique, no index
+  default = [&quot;alice&quot;, &quot;bob&quot;]
+}
+
+variable &quot;ami_by_region&quot; {
+  type = map(string)                      # key → value: var.ami_by_region[&quot;us-east-1&quot;]
+  default = {
+    &quot;us-east-1&quot; = &quot;ami-0aaa1111example&quot;
+    &quot;eu-west-1&quot; = &quot;ami-0bbb2222example&quot;
+  }
+}</code></pre></div>
+<p><strong>Structural</strong> (each element has its own type):</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;server&quot; {
+  type = object({
+    name     = string
+    size     = string
+    disk_gb  = optional(number, 10)       # optional attribute with a default
+    tags     = optional(map(string), {})
+  })
+  default = { name = &quot;web&quot;, size = &quot;t3.micro&quot; }
+}
+# var.server.name, var.server.disk_gb  (= 10)
+
+variable &quot;pair&quot; {
+  type    = tuple([string, number, bool]) # fixed length, each position typed
+  default = [&quot;a&quot;, 1, true]
+}</code></pre></div>
+<p>Collections nest: <code>map(object({ ... }))</code> is a very common type for "a set of named things, each with settings", and works perfectly with <code>for_each</code>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;buckets&quot; {
+  type = map(object({
+    versioning = optional(bool, false)
+  }))
+  default = {
+    logs   = { versioning = true }
+    assets = {}
+  }
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;b&quot; {
+  for_each      = var.buckets
+  bucket_prefix = &quot;learn-${each.key}-&quot;
+}</code></pre></div>
+<p><code>any</code> means "any type, decided by the value". Avoid it in modules: it gives callers no guidance.</p>
+<h2 id="outputs">Outputs</h2>
+<p>Outputs show values after <code>apply</code> and expose values from a module to its caller (topic 14).</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">output &quot;web_public_ips&quot; {
+  description = &quot;Public IPs of the web servers&quot;
+  value       = aws_instance.web[*].public_ip
+}
+
+output &quot;db_password&quot; {
+  value     = random_password.db.result
+  sensitive = true                        # shown as (sensitive value) in the CLI
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform output                          # all outputs
+terraform output web_public_ips           # one
+terraform output -raw bucket_name         # plain string, no quotes (handy in scripts)
+terraform output -json                    # everything as JSON (shows sensitive values!)</code></pre></div>
+<p>Outputs are stored in state. <code>sensitive = true</code> hides them from CLI output, but they're <strong>still in the state file in plain text</strong>.</p>
+<h2 id="locals">Locals</h2>
+<p><code>locals</code> give a name to an expression you use more than once, or that's easier to read with a name:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">locals {
+  name_prefix = &quot;${var.project}-${var.environment}&quot;
+  common_tags = {
+    Project     = var.project
+    Environment = var.environment
+    ManagedBy   = &quot;terraform&quot;
+  }
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;logs&quot; {
+  bucket_prefix = &quot;${local.name_prefix}-logs-&quot;
+  tags          = merge(local.common_tags, { Purpose = &quot;logs&quot; })
+}</code></pre></div>
+<p>Note the spelling: the <strong>block</strong> is <code>locals { }</code> (plural) but you reference <code>local.name</code> (singular).</p>
+<div class="table"><table><thead><tr><th></th><th>Variable</th><th>Local</th><th>Output</th></tr></thead><tbody><tr><td>Set by</td><td>the caller / user</td><td>the code itself</td><td>the code itself</td></tr><tr><td>Reference</td><td><code>var.x</code></td><td><code>local.x</code></td><td><code>module.m.x</code> (from the parent)</td></tr><tr><td>Purpose</td><td>inputs</td><td>reuse / readability</td><td>results to show or pass up</td></tr></tbody></table></div>
+<h2 id="summary">Summary</h2>
+<ul><li>Variables are the module's inputs: give each a <code>type</code> and <code>description</code>; a missing <code>default</code> makes it required.</li><li>Precedence: default &lt; <code>TF_VAR_</code> &lt; <code>terraform.tfvars</code> &lt; <code>*.auto.tfvars</code> &lt; <code>-var</code> / <code>-var-file</code>.</li><li>Know your types: <code>list</code> (ordered), <code>set</code> (unique), <code>map</code> (keys), <code>object</code> (named attributes), <code>tuple</code> (positions).</li><li>Outputs expose values; <code>sensitive</code> only hides them from the screen.</li><li><code>locals {}</code> defines, <code>local.x</code> references.</li></ul></article></div><div class="pager"><a href="05-resources-and-meta-arguments.html">← Resources &amp; meta-arguments</a><button class="done-btn" data-key="learn-6" type="button">Mark lesson as done</button><a class="go" href="../test/06-variables-outputs-locals.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

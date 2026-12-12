@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Importing existing infrastructure · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="13">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 13</div><h1><span class="num">13</span>Importing existing infrastructure</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 40 min · exam objectives: 7a</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Why you import, and what import does (and doesn't) do</li><li>The modern <strong><code>import</code> block</strong> workflow, with generated configuration</li><li>Importing many resources with <code>for_each</code></li><li>The older <code>terraform import</code> command</li></ul>
+<h2 id="why-import">Why import?</h2>
+<p>Many companies start with resources created by hand, by scripts, or by another tool. <strong>Importing</strong> brings an existing object <strong>under Terraform management</strong> without recreating it: Terraform records it in state against a resource address, and from then on you manage it with code.</p>
+<p>Import does <strong>not</strong> create, change or delete the real object. It only writes to <strong>state</strong>, and with the import block workflow it can also <strong>generate</strong> the matching code for you.</p>
+<h2 id="import-blocks-terraform-1-5">Import blocks (Terraform 1.5+)</h2>
+<p>You need the <strong>resource address</strong> you want and the object's <strong>import ID</strong>. Each resource's docs page ends with an "Import" section saying what the ID is: an instance ID for EC2, the bucket name for S3, and so on.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">import {
+  to = aws_s3_bucket.legacy
+  id = &quot;acme-legacy-reports-2019&quot;
+}</code></pre></div>
+<p><strong>Option 1: write the resource block yourself</strong>, then plan and adjust until the plan shows no changes other than the import:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;legacy&quot; {
+  bucket = &quot;acme-legacy-reports-2019&quot;
+}</code></pre></div>
+<p><strong>Option 2: let Terraform generate it:</strong></p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -generate-config-out=generated.tf</code></pre></div>
+<p>Terraform reads the real object and writes a <code>resource</code> block with all its current arguments into <code>generated.tf</code>. Review it: remove arguments you don't care about or that are computed defaults, and replace hard-coded values with references and variables. Then:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan     # should show: 1 to import, 0 to add, 0 to change, 0 to destroy
+terraform apply    # writes the object into state</code></pre></div>
+<p>After a successful apply, you can delete the <code>import</code> block, or leave it: an already-imported block is a no-op.</p>
+<p>Why import blocks are better than the old command:</p>
+<ul><li>the import is <strong>planned and reviewed</strong> like any other change</li><li>many imports in one run</li><li>it can <strong>generate</strong> configuration</li><li>it works in automated pipelines and HCP Terraform</li></ul>
+<h2 id="import-many-objects-with-for-each-1-7">Import many objects with for_each (1.7+)</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">locals {
+  buckets = {
+    reports = &quot;acme-legacy-reports-2019&quot;
+    archive = &quot;acme-legacy-archive-2019&quot;
+  }
+}
+
+import {
+  for_each = local.buckets
+  to       = aws_s3_bucket.legacy[each.key]
+  id       = each.value
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;legacy&quot; {
+  for_each = local.buckets
+  bucket   = each.value
+}</code></pre></div>
+<h2 id="the-terraform-import-command-older">The terraform import command (older)</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform import aws_s3_bucket.legacy acme-legacy-reports-2019</code></pre></div>
+<ul><li>You <strong>must write the resource block first</strong>. The command only writes state and never generates code.</li><li>It imports <strong>one</strong> object per command, <strong>immediately</strong>, with no plan to review.</li><li>You still have to make the code match reality afterwards (plan until no changes).</li></ul>
+<p>The exam may ask about either form. Remember: the command needs the resource block to exist first; the import block can generate it.</p>
+<h2 id="things-to-watch">Things to watch</h2>
+<ul><li>Import one object into <strong>one</strong> address only. Two addresses managing the same object will fight each other.</li><li>Some resources are made of several AWS objects (S3 bucket + versioning + policy are separate resources since provider v4). Import each one you want to manage.</li><li>Data sources are never imported. They read, they don't manage.</li><li>After importing, run <code>plan</code> until it shows <strong>no changes</strong>. Any difference means your code would change the real object on the next apply.</li></ul>
+<h2 id="summary">Summary</h2>
+<ul><li>Import = adopt an existing object into state; no infrastructure changes.</li><li>Modern: <code>import { to = ADDRESS, id = &quot;ID&quot; }</code> → <code>plan -generate-config-out=file.tf</code> → review → <code>apply</code>.</li><li><code>for_each</code> in import blocks imports many objects at once.</li><li>Old: <code>terraform import ADDRESS ID</code>, which needs the resource block first, is immediate, and handles one object at a time.</li></ul></article></div><div class="pager"><a href="12-drift-and-refactoring.html">← Drift &amp; refactoring</a><button class="done-btn" data-key="learn-13" type="button">Mark lesson as done</button><a class="go" href="../test/13-import.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

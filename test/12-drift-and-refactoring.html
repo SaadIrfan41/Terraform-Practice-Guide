@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Drift, inspecting state &amp; refactoring · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="12">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 12</div><h1><span class="num">12</span>Drift, inspecting state &amp; refactoring</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (19 questions) · <a href="../learn/12-drift-and-refactoring.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>Use S3 buckets for these challenges. They're free and quick to create.</p>
+<p>Starting configuration for all challenges:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;web&quot; {
+  bucket_prefix = &quot;c12-web-&quot;
+  force_destroy = true
+  tags          = { Team = &quot;blue&quot; }
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;logs&quot; {
+  bucket_prefix = &quot;c12-logs-&quot;
+  force_destroy = true
+}</code></pre></div>
+<h3 id="challenge-12-1-create-drift-then-handle-it-two-ways">Challenge 12.1: Create drift, then handle it two ways</h3>
+<ol><li>Apply. In the S3 console, change the <code>web</code> bucket's tag <code>Team</code> to <code>red</code>.</li><li>Run the command that <strong>only shows</strong> the drift. What does it report?</li><li>Run a normal <code>terraform plan</code>. What would it do?</li><li>Accept <code>red</code> as correct, so that a normal plan shows <strong>no changes</strong>. Which two steps do you need?</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><code>terraform plan -refresh-only</code> reports that <code>tags.Team</code> changed from <code>blue</code> to <code>red</code> <strong>outside of Terraform</strong>, and proposes no infrastructure changes.</li><li><code>~ update in-place</code>, setting <code>Team</code> back to <code>blue</code>: the code wins.</li><li>Change the code to <code>tags = { Team = &quot;red&quot; }</code>. Then <code>terraform plan</code> shows no changes. (Optionally run <code>terraform apply -refresh-only</code> first to record the new value in state.) Updating only the state is not enough: the code would still say <code>blue</code>.</li></ol>
+</details>
+<h3 id="challenge-12-2-inspect">Challenge 12.2: Inspect</h3>
+<p>Write the commands to:</p>
+<ol><li>list all resources in state</li><li>see every attribute of the <code>logs</code> bucket</li><li>print just the <code>web</code> bucket's region as a raw string (add an output first)</li><li>save a copy of the whole state to <code>backup.json</code> in JSON format</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform state list
+terraform state show aws_s3_bucket.logs
+terraform output -raw web_region
+terraform show -json &gt; backup.json</code></pre></div>
+<p>with</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">output &quot;web_region&quot; {
+  value = aws_s3_bucket.web.bucket_region
+}</code></pre></div>
+</details>
+<h3 id="challenge-12-3-rename-without-recreating">Challenge 12.3: Rename without recreating</h3>
+<p>Rename <code>aws_s3_bucket.web</code> to <code>aws_s3_bucket.website</code>. First plan <strong>without</strong> a <code>moved</code> block and note what Terraform wants to do. Then add the <code>moved</code> block and plan again.</p>
+<details><summary>Show solution</summary>
+<p>Without <code>moved</code>: <code>1 to add, 0 to change, 1 to destroy</code>. Terraform would delete the bucket and create a new one, with a new random name.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;website&quot; {
+  bucket_prefix = &quot;c12-web-&quot;
+  force_destroy = true
+  tags          = { Team = &quot;red&quot; }
+}
+
+moved {
+  from = aws_s3_bucket.web
+  to   = aws_s3_bucket.website
+}</code></pre></div>
+<p>With it: <code>aws_s3_bucket.web has moved to aws_s3_bucket.website</code>, <code>0 to add, 0 to change, 0 to destroy</code>. Apply it.</p>
+</details>
+<h3 id="challenge-12-4-hand-a-resource-over">Challenge 12.4: Hand a resource over</h3>
+<p>Another team will manage the <code>logs</code> bucket from now on. Make your configuration stop managing it <strong>without deleting it</strong>. Check in the console afterwards that it still exists.</p>
+<details><summary>Show solution</summary>
+<p>Delete the <code>aws_s3_bucket.logs</code> block and add:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">removed {
+  from = aws_s3_bucket.logs
+  lifecycle {
+    destroy = false
+  }
+}</code></pre></div>
+<p>Plan says the bucket <strong>will no longer be managed by Terraform</strong>; apply. <code>terraform state list</code> no longer shows it, but the bucket is still in S3. (<code>terraform state rm aws_s3_bucket.logs</code> would do the same immediately.)</p>
+<p><strong>Clean up:</strong> <code>terraform destroy</code> for the website bucket, and delete the logs bucket by hand in the console, since Terraform no longer manages it.</p>
+</details>
+<h3 id="challenge-12-5-move-into-a-for-each">Challenge 12.5: Move into a for_each</h3>
+<p>Change <code>aws_s3_bucket.website</code> to use <code>for_each = toset([&quot;main&quot;])</code> without recreating the bucket. What does the <code>moved</code> block look like?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;website&quot; {
+  for_each      = toset([&quot;main&quot;])
+  bucket_prefix = &quot;c12-web-&quot;
+  force_destroy = true
+}
+
+moved {
+  from = aws_s3_bucket.website
+  to   = aws_s3_bucket.website[&quot;main&quot;]
+}</code></pre></div>
+<p>Plan shows the move and no other changes. Without the <code>moved</code> block Terraform would destroy the old bucket and create <code>[&quot;main&quot;]</code>. (The one case Terraform handles automatically is adding <code>count</code> to a single resource: <code>web</code> becomes <code>web[0]</code> without a <code>moved</code> block.)</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="11-state-and-backends.html">← State &amp; backends</a><a class="go" href="../learn/13-import.html">Next lesson: Import →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

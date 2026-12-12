@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: State, backends &amp; locking · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="11">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 11</div><h1><span class="num">11</span>State, backends &amp; locking</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (40 questions) · <a href="../learn/11-state-and-backends.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><div class="callout warn"><p><strong>Cost:</strong> An S3 state bucket costs fractions of a cent. Challenges 11.1–11.4 build on each other, so do them in order and clean up at the end.</p></div>
+<h3 id="challenge-11-1-look-inside-local-state">Challenge 11.1: Look inside local state</h3>
+<p>In a new folder, create one <code>random_pet</code> and one <code>aws_s3_bucket</code> (with <code>bucket_prefix</code>). Apply, then open <code>terraform.tfstate</code> in your editor and find:</p>
+<ol><li>the <code>serial</code> and <code>lineage</code></li><li>the bucket's real name and ARN</li><li>which resource the bucket name was derived from, if any</li></ol>
+<p>Apply again with a change and watch the serial and <code>terraform.tfstate.backup</code>.</p>
+<details><summary>Show solution</summary>
+<p><code>serial</code> is a number that grows with each write; <code>lineage</code> is a UUID that stays the same. Under <code>resources</code> you'll find <code>&quot;type&quot;: &quot;aws_s3_bucket&quot;</code> with <code>&quot;bucket&quot;: &quot;...&quot;</code> and <code>&quot;arn&quot;: &quot;arn:aws:s3:::...&quot;</code>. Each apply that changes state increments <code>serial</code>, and the previous state is copied to <code>terraform.tfstate.backup</code>.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;random_pet&quot; &quot;name&quot; {}
+
+resource &quot;aws_s3_bucket&quot; &quot;demo&quot; {
+  bucket_prefix = &quot;c111-${random_pet.name.id}-&quot;
+  force_destroy = true
+}</code></pre></div>
+<p>The bucket depends on <code>random_pet.name</code>. You can see that in the state's <code>dependencies</code> list for the bucket.</p>
+</details>
+<h3 id="challenge-11-2-move-to-s3">Challenge 11.2: Move to S3</h3>
+<p>Create a versioned state bucket with the AWS CLI, then move the state of 11.1 into it with S3-native locking. Prove that <code>terraform.tfstate</code> in your folder is no longer used.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws s3api create-bucket --bucket learn-tfstate-sam-48213 --region us-east-1
+aws s3api put-bucket-versioning --bucket learn-tfstate-sam-48213 --versioning-configuration Status=Enabled</code></pre></div>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  backend &quot;s3&quot; {
+    bucket       = &quot;learn-tfstate-sam-48213&quot;
+    key          = &quot;c11/terraform.tfstate&quot;
+    region       = &quot;us-east-1&quot;
+    encrypt      = true
+    use_lockfile = true
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init          # answer &quot;yes&quot; to copy the existing state
+aws s3 ls s3://learn-tfstate-sam-48213/c11/
+terraform plan          # No changes: state now comes from S3</code></pre></div>
+<p>The local <code>terraform.tfstate</code> is left behind empty-ish (or you can delete it). The real state is in S3.</p>
+</details>
+<h3 id="challenge-11-3-see-the-lock">Challenge 11.3: See the lock</h3>
+<p>Open <strong>two terminals</strong> in the same folder. In terminal 1 run <code>terraform apply</code> and <strong>don't</strong> answer the prompt. In terminal 2 run <code>terraform plan</code>. What happens? Which object appears in the bucket?</p>
+<details><summary>Show solution</summary>
+<p>Terminal 2 fails with <strong>Error acquiring the state lock</strong>, showing who holds it and for which operation. <code>aws s3 ls s3://&lt;bucket&gt;/c11/</code> shows <code>terraform.tfstate.tflock</code> while terminal 1 waits. Answer <code>no</code> in terminal 1 and the lock is released. (<code>terraform plan -lock=false</code> would skip the lock. Don't do that with a shared state.)</p>
+</details>
+<h3 id="challenge-11-4-partial-configuration">Challenge 11.4: Partial configuration</h3>
+<p>Rewrite the backend so <strong>no</strong> values are in the <code>.tf</code> file, and supply them from a file called <code>dev.s3.tfbackend</code>. What command do you run?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  backend &quot;s3&quot; {}
+}</code></pre></div>
+<p><code>dev.s3.tfbackend</code></p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">bucket       = &quot;learn-tfstate-sam-48213&quot;
+key          = &quot;c11/terraform.tfstate&quot;
+region       = &quot;us-east-1&quot;
+encrypt      = true
+use_lockfile = true</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init -reconfigure -backend-config=dev.s3.tfbackend</code></pre></div>
+<p>Variables can't be used in a backend block; partial configuration is the supported way to vary it.</p>
+<p><strong>Clean up:</strong> <code>terraform destroy</code>, then delete the state bucket including all versions (S3 console → Empty → Delete).</p>
+</details>
+<h3 id="challenge-11-5-disaster-drill-thinking-exercise">Challenge 11.5: Disaster drill (thinking exercise)</h3>
+<p>Your teammate deleted the local <code>terraform.tfstate</code> of a project that manages 3 EC2 instances. No remote backend, no backup file. What happens on the next <code>terraform plan</code>? List two ways to recover.</p>
+<details><summary>Show solution</summary>
+<p>The plan shows <strong>3 to add</strong>: Terraform has forgotten the instances, but they still exist and keep billing. Applying would create duplicates. Recovery:</p>
+<ol><li>Restore the file from wherever it might be (another machine, an earlier copy).</li><li>Write <code>import</code> blocks for the three instance IDs and run <code>terraform apply</code> to adopt them back into a fresh state (topic 13).</li></ol>
+<p>Then set up a remote backend with versioning so it can't happen again.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="10-sensitive-data.html">← Sensitive data</a><a class="go" href="../learn/12-drift-and-refactoring.html">Next lesson: Drift &amp; refactoring →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

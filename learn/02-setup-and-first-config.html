@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup &amp; your first configuration · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="2">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 2</div><h1><span class="num">2</span>Setup &amp; your first configuration</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 60 min · exam objectives: 3a</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Install Terraform, the AWS CLI and an editor</li><li>Prepare a safe AWS account (MFA, budget alert, a practice user)</li><li>Read and write HCL: blocks, arguments, expressions, comments</li><li>How a Terraform project is laid out on disk</li><li>Write and run your first configuration: one EC2 instance</li></ul>
+<h2 id="step-1-install-the-tools">Step 1: Install the tools</h2>
+<h3 id="terraform">Terraform</h3>
+<p>Pick your operating system:</p>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">winget install --id Hashicorp.Terraform -e</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash"># macOS (Homebrew)
+brew tap hashicorp/tap
+brew install hashicorp/tap/terraform</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash"># Ubuntu / Debian
+wget -O - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo &quot;deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main&quot; | sudo tee /etc/apt/sources.list.d/hashicorp.list
+sudo apt update &amp;&amp; sudo apt install terraform</code></pre></div>
+<p>Close and reopen your terminal, then check:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform version</code></pre></div>
+<p>You should see <code>Terraform v1.12</code> or newer. Terraform is a single binary, so "installing" just means putting that file on your <code>PATH</code>. You can also download the zip from <a href="https://developer.hashicorp.com/terraform/install" target="_blank" rel="noopener">developer.hashicorp.com/terraform/install</a>.</p>
+<h3 id="aws-cli-v2">AWS CLI v2</h3>
+<p>Follow the installer for your OS at <a href="https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html" target="_blank" rel="noopener">AWS CLI install guide</a>, then check:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws --version</code></pre></div>
+<h3 id="editor">Editor</h3>
+<p>Install <strong>VS Code</strong> and the <strong>HashiCorp Terraform</strong> extension (publisher: HashiCorp). It gives you syntax highlighting, autocomplete for every resource argument, and formatting on save.</p>
+<h2 id="step-2-a-safe-aws-account">Step 2: A safe AWS account</h2>
+<p>Every lab in this course fits in the AWS Free Tier or costs a few cents <strong>if you destroy what you create</strong>. Protect yourself first:</p>
+<ol><li>Sign in as the <strong>root user</strong> only to: turn on <strong>MFA</strong> for root, and create a <strong>budget</strong> (Billing → Budgets → <em>Monthly cost budget</em>, e.g. $5, with an email alert).</li><li>Go to <strong>IAM → Users → Create user</strong>, name it <code>terraform-learner</code>, and attach the <code>AdministratorAccess</code> policy. That's fine for a personal practice account; never in a company account.</li><li>Open the user → <strong>Security credentials → Create access key → Command Line Interface</strong>. Copy the two values.</li><li>Configure the CLI. Terraform's AWS provider reads the same credentials automatically:</li></ol>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws configure</code></pre></div>
+<p>Enter the access key ID, secret access key, region <code>us-east-1</code> and output <code>json</code>. Then prove it works:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">aws sts get-caller-identity</code></pre></div>
+<div class="callout warn"><p><strong>Warning:</strong> Never put access keys in <code>.tf</code> files, screenshots, chat messages or Git. The provider finds them in <code>~/.aws/credentials</code> (or environment variables <code>AWS_ACCESS_KEY_ID</code> / <code>AWS_SECRET_ACCESS_KEY</code>), so your code never needs them.</p></div>
+<h2 id="step-3-hcl-in-5-minutes">Step 3: HCL in 5 minutes</h2>
+<p>Terraform code is made of <strong>blocks</strong>. A block has a <strong>type</strong>, zero or more <strong>labels</strong>, and a <strong>body</strong> in braces:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl"># block type   label 1          label 2
+resource      &quot;aws_instance&quot;   &quot;web&quot; {
+  ami           = &quot;ami-0abc1234example&quot;   # argument = expression
+  instance_type = &quot;t3.micro&quot;
+
+  tags = {                                # a map
+    Name = &quot;web-server&quot;
+  }
+
+  root_block_device {                     # a nested block (no &quot;=&quot;)
+    volume_size = 10
+  }
+}</code></pre></div>
+<div class="table"><table><thead><tr><th>Piece</th><th>Rule</th></tr></thead><tbody><tr><td><strong>Argument</strong></td><td><code>name = value</code>. The value is an <em>expression</em>: a string <code>&quot;...&quot;</code>, number, <code>true</code>/<code>false</code>, list <code>[...]</code>, map <code>{...}</code>, or a reference to something else</td></tr><tr><td><strong>Nested block</strong></td><td><code>name { ... }</code> with no <code>=</code></td></tr><tr><td><strong>Identifier</strong></td><td>Letters, digits, <code>_</code> and <code>-</code>; must not start with a digit</td></tr><tr><td><strong>Comments</strong></td><td><code>#</code> or <code>//</code> for one line, <code>/* ... */</code> for many. <code>#</code> is the standard style</td></tr><tr><td><strong>Strings</strong></td><td>Double quotes only. Use <code>${...}</code> inside a string to insert a value: <code>&quot;web-${var.env}&quot;</code></td></tr><tr><td><strong>Multi-line strings</strong></td><td>Heredoc: <code>&lt;&lt;-EOT ... EOT</code></td></tr></tbody></table></div>
+<p>The <strong>top-level block types</strong> you'll meet in this course:</p>
+<div class="table"><table><thead><tr><th>Block</th><th>Purpose</th><th>Topic</th></tr></thead><tbody><tr><td><code>terraform</code></td><td>Settings: required Terraform version, providers, backend</td><td>4, 11</td></tr><tr><td><code>provider</code></td><td>Configure a provider (region, credentials, ...)</td><td>4</td></tr><tr><td><code>resource</code></td><td>Something Terraform creates and manages</td><td>5</td></tr><tr><td><code>data</code></td><td>Read information about something that already exists</td><td>7</td></tr><tr><td><code>variable</code></td><td>An input value</td><td>6</td></tr><tr><td><code>output</code></td><td>A value to show or pass on</td><td>6</td></tr><tr><td><code>locals</code></td><td>Named values computed inside the config</td><td>6</td></tr><tr><td><code>module</code></td><td>Call a reusable package of configuration</td><td>14</td></tr><tr><td><code>import</code>, <code>moved</code>, <code>removed</code>, <code>check</code></td><td>Import, refactor and verify</td><td>9, 12, 13</td></tr></tbody></table></div>
+<h2 id="step-4-how-a-project-is-laid-out">Step 4: How a project is laid out</h2>
+<p>A Terraform <strong>configuration</strong> is simply a <strong>folder</strong>. Terraform loads <strong>every <code>.tf</code> file in the current folder</strong> (not subfolders) and treats them as one. File names don't matter to Terraform; they're for humans. A common layout:</p>
+<div class="code"><div class="code-head"><span>Output</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-text">my-project/
+├── versions.tf      # terraform {} block: version + providers
+├── providers.tf     # provider &quot;aws&quot; {}
+├── main.tf          # resources
+├── variables.tf     # variable blocks
+├── outputs.tf       # output blocks
+└── terraform.tfvars # values for variables (topic 6)</code></pre></div>
+<p>The folder you run Terraform in is the <strong>root module</strong>.</p>
+<h2 id="step-5-your-first-configuration">Step 5: Your first configuration</h2>
+<p>Create a folder <code>first-ec2</code> and inside it a file <code>main.tf</code>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&gt;= 1.12&quot;
+  required_providers {
+    aws = {
+      source  = &quot;hashicorp/aws&quot;
+      version = &quot;~&gt; 6.0&quot;
+    }
+  }
+}
+
+provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;
+}
+
+# Look up the newest Amazon Linux 2023 image instead of hard-coding an AMI ID
+data &quot;aws_ami&quot; &quot;al2023&quot; {
+  most_recent = true
+  owners      = [&quot;amazon&quot;]
+  filter {
+    name   = &quot;name&quot;
+    values = [&quot;al2023-ami-2023.*-x86_64&quot;]
+  }
+}
+
+resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+
+  tags = {
+    Name = &quot;my-first-terraform-server&quot;
+  }
+}</code></pre></div>
+<p>Now run the workflow from inside the folder:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform init      # downloads the AWS provider
+terraform plan      # shows: Plan: 1 to add, 0 to change, 0 to destroy
+terraform apply     # type &quot;yes&quot; when asked</code></pre></div>
+<p>Open the EC2 console in <code>us-east-1</code>. Your instance is there with the Name tag you chose. Now clean up:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform destroy   # type &quot;yes&quot;</code></pre></div>
+<div class="callout warn"><p><strong>Warning:</strong> Always <code>terraform destroy</code> lab resources when you finish. A running instance keeps billing until you do.</p></div>
+<h2 id="the-terraform-workflow-exam-objective-3a">The Terraform workflow (exam objective 3a)</h2>
+<p>What you just did is the core workflow:</p>
+<ol><li><strong>Write</strong>: author configuration in your editor, ideally in a Git repository.</li><li><strong>Plan</strong>: <code>terraform plan</code> previews the changes. Teams review this plan (often posted to a pull request) before anything changes.</li><li><strong>Apply</strong>: <code>terraform apply</code> makes the real changes and updates state.</li></ol>
+<p>For a team, it looks like this: each person writes code on a branch → opens a pull request → a pipeline runs <code>terraform plan</code> and attaches the output → the team reviews code <em>and</em> plan → after merge, <code>apply</code> runs. HCP Terraform automates exactly this (topic 17).</p>
+<h2 id="summary">Summary</h2>
+<ul><li>Terraform is one binary; the AWS provider reads your AWS CLI credentials.</li><li>Code is HCL: <strong>blocks</strong> containing <strong>arguments</strong> (<code>=</code>) and <strong>nested blocks</strong> (no <code>=</code>).</li><li>A configuration = all <code>.tf</code> files in <strong>one folder</strong>.</li><li>Workflow: <strong>write → plan → apply</strong>, and <code>destroy</code> when you're done practising.</li></ul></article></div><div class="pager"><a href="01-iac-and-terraform.html">← IaC &amp; Terraform</a><button class="done-btn" data-key="learn-2" type="button">Mark lesson as done</button><a class="go" href="../test/02-setup-and-first-config.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

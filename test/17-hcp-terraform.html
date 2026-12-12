@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: HCP Terraform: workspaces, projects, VCS &amp; policy · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="17">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 17</div><h1><span class="num">17</span>HCP Terraform: workspaces, projects, VCS &amp; policy</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (36 questions) · <a href="../learn/17-hcp-terraform.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>These challenges need an HCP Terraform account (<a href="https://app.terraform.io/" target="_blank" rel="noopener">app.terraform.io</a>) and a GitHub account. Check the current plans and trial terms before you start. Keep the resources tiny (S3 buckets) and destroy them at the end.</p>
+<h3 id="challenge-17-1-cli-driven-workspace-with-remote-state">Challenge 17.1: CLI-driven workspace with remote state</h3>
+<ol><li>Create an organisation and a workspace <code>learn-cli</code> (CLI-driven workflow).</li><li>Add AWS credentials to the workspace as <strong>sensitive environment variables</strong>.</li><li>From your machine, connect a configuration containing one S3 bucket to that workspace and apply it. Where did the plan run? Where's the state?</li></ol>
+<details><summary>Show solution</summary>
+<p>In the workspace's <strong>Variables</strong> page add <code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> as <strong>Environment variables</strong>, ticking <strong>Sensitive</strong>. (Better still, set up dynamic provider credentials with OIDC, which needs no keys at all.)</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  cloud {
+    organization = &quot;your-org&quot;
+    workspaces {
+      name = &quot;learn-cli&quot;
+    }
+  }
+  required_providers {
+    aws = {
+      source  = &quot;hashicorp/aws&quot;
+      version = &quot;~&gt; 6.0&quot;
+    }
+  }
+}
+
+provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;demo&quot; {
+  bucket_prefix = &quot;c171-&quot;
+  force_destroy = true
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform login
+terraform init
+terraform apply</code></pre></div>
+<p>The plan and apply ran <strong>remotely</strong> on HCP Terraform workers (the output includes a link to the run). The state is stored in the workspace (see the <strong>States</strong> tab), not on your machine.</p>
+</details>
+<h3 id="challenge-17-2-vcs-driven-workflow">Challenge 17.2: VCS-driven workflow</h3>
+<p>Put the same configuration (without the <code>cloud</code> block) in a GitHub repository. Create a <strong>VCS-driven</strong> workspace <code>learn-vcs</code> connected to it, with the same credentials, ideally via a <strong>variable set</strong> scoped to both workspaces. Then:</p>
+<ol><li>open a pull request that adds a tag. What happens?</li><li>merge it. What happens?</li></ol>
+<details><summary>Show solution</summary>
+<ol><li>HCP Terraform runs a <strong>speculative plan</strong> and reports its status on the PR. It can't be applied.</li><li>The merge to the tracked branch queues a <strong>normal run</strong>: plan, then it waits for <strong>Confirm &amp; Apply</strong> (unless auto-apply is enabled).</li></ol>
+<p>A variable set applied to both workspaces avoids copying the credentials. Delete the variables from the individual workspaces so the set is used.</p>
+</details>
+<h3 id="challenge-17-3-write-a-sentinel-policy-on-paper-or-in-the-sentinel-playground">Challenge 17.3: Write a Sentinel policy (on paper or in the Sentinel playground)</h3>
+<p>Write a Sentinel policy that requires every <strong>new or updated</strong> <code>aws_s3_bucket</code> to have a <code>Team</code> tag. Which enforcement level would you choose so the team can override it in an emergency?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Sentinel</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-sentinel">import &quot;tfplan/v2&quot; as tfplan
+
+buckets = filter tfplan.resource_changes as _, rc {
+  rc.type is &quot;aws_s3_bucket&quot; and
+  (rc.change.actions contains &quot;create&quot; or rc.change.actions contains &quot;update&quot;)
+}
+
+main = rule {
+  all buckets as _, b {
+    b.change.after.tags is not null and &quot;Team&quot; in keys(b.change.after.tags)
+  }
+}</code></pre></div>
+<p>Use <strong>soft-mandatory</strong>: failing runs stop, but users with override permission can let a run through. <strong>hard-mandatory</strong> allows no override; <strong>advisory</strong> only warns. Attach it through a <strong>policy set</strong> connected to the workspace or project.</p>
+</details>
+<h3 id="challenge-17-4-design-the-organisation">Challenge 17.4: Design the organisation</h3>
+<p>A company has a <strong>network</strong> team and two <strong>app</strong> teams, each with dev and prod environments. Design the HCP Terraform layout:</p>
+<ol><li>projects and workspaces</li><li>how AWS credentials are shared</li><li>how app workspaces get the VPC ID from the network workspace</li><li>how app workspaces automatically re-run after a network change</li></ol>
+<details><summary>Show solution</summary>
+<ol><li>Projects <code>network</code>, <code>app-a</code>, <code>app-b</code>. Workspaces such as <code>network-dev</code>, <code>network-prod</code>, <code>app-a-dev</code>, <code>app-a-prod</code>, ... Grant each team write access to its own project only.</li><li>A <strong>variable set</strong> per environment (dev credentials, prod credentials) scoped to the right projects or workspaces, or better, <strong>dynamic provider credentials</strong> (OIDC) per workspace.</li><li>The network workspace outputs <code>vpc_id</code>. App workspaces read it with the <code>tfe_outputs</code> data source (or <code>terraform_remote_state</code>) after the network workspace allows <strong>remote state sharing</strong> with them.</li><li><strong>Run triggers</strong>: app workspaces list the network workspace as a source, so a successful network apply queues their runs.</li></ol>
+</details>
+<h3 id="challenge-17-5-clean-up">Challenge 17.5: Clean up</h3>
+<p>Destroy the infrastructure in both workspaces, then delete the workspaces.</p>
+<details><summary>Show solution</summary>
+<p>For the CLI workspace run <code>terraform destroy</code> from your machine. For the VCS workspace use <strong>Settings → Destruction and Deletion → Queue destroy plan</strong>, confirm it, then <strong>Delete workspace</strong>. Deleting a workspace that still has resources would leave them running and unmanaged.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="16-debugging-and-testing.html">← Debugging &amp; testing</a><a class="go" href="exam.html">Exam simulator →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

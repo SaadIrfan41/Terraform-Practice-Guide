@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Data sources · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="7">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 7</div><h1><span class="num">7</span>Data sources</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (8 questions) · <a href="../learn/07-data-sources.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>Data sources are free to read. Only 7.3 creates anything, and it's free too.</p>
+<h3 id="challenge-7-1-who-and-where-am-i">Challenge 7.1: Who and where am I?</h3>
+<p>Without creating any resources, write a configuration that outputs your AWS <strong>account ID</strong>, the <strong>region</strong>, and the list of <strong>availability zones</strong> in that region. Run <code>terraform apply</code> (it only reads).</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_caller_identity&quot; &quot;me&quot; {}
+data &quot;aws_region&quot; &quot;now&quot; {}
+data &quot;aws_availability_zones&quot; &quot;azs&quot; {
+  state = &quot;available&quot;
+}
+
+output &quot;account_id&quot; {
+  value = data.aws_caller_identity.me.account_id
+}
+
+output &quot;region&quot; {
+  value = data.aws_region.now.region
+}
+
+output &quot;azs&quot; {
+  value = data.aws_availability_zones.azs.names
+}</code></pre></div>
+<p>On AWS provider 6, <code>aws_region</code> exposes the name as <code>region</code>. Older code uses <code>name</code>, which is deprecated.</p>
+</details>
+<h3 id="challenge-7-2-launch-into-the-default-vpc">Challenge 7.2: Launch into the default VPC</h3>
+<p>Look up the <strong>default VPC</strong> and its <strong>subnets</strong>, and launch one <code>t3.micro</code> (AL2023 AMI) into the <strong>first</strong> subnet. Also look up the default VPC's <code>default</code> security group and attach it.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">data &quot;aws_vpc&quot; &quot;default&quot; {
+  default = true
+}
+
+data &quot;aws_subnets&quot; &quot;default&quot; {
+  filter {
+    name   = &quot;vpc-id&quot;
+    values = [data.aws_vpc.default.id]
+  }
+}
+
+data &quot;aws_security_group&quot; &quot;default&quot; {
+  vpc_id = data.aws_vpc.default.id
+  name   = &quot;default&quot;
+}
+
+resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami                    = data.aws_ami.al2023.id
+  instance_type          = &quot;t3.micro&quot;
+  subnet_id              = data.aws_subnets.default.ids[0]
+  vpc_security_group_ids = [data.aws_security_group.default.id]
+}</code></pre></div>
+<p>(plus the <code>data &quot;aws_ami&quot; &quot;al2023&quot;</code> block from the lesson). If <code>apply</code> fails with an "Unsupported" instance type in one AZ, pick another subnet index. <code>destroy</code> afterwards.</p>
+</details>
+<h3 id="challenge-7-3-a-policy-without-json">Challenge 7.3: A policy without JSON</h3>
+<p>Create an S3 bucket and an IAM policy that allows only <code>s3:GetObject</code> on objects in that bucket, using <code>aws_iam_policy_document</code> instead of writing JSON. Output the generated JSON.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_s3_bucket&quot; &quot;data&quot; {
+  bucket_prefix = &quot;c73-data-&quot;
+  force_destroy = true
+}
+
+data &quot;aws_iam_policy_document&quot; &quot;read&quot; {
+  statement {
+    sid       = &quot;ReadObjects&quot;
+    actions   = [&quot;s3:GetObject&quot;]
+    resources = [&quot;${aws_s3_bucket.data.arn}/*&quot;]
+  }
+}
+
+resource &quot;aws_iam_policy&quot; &quot;read&quot; {
+  name   = &quot;c73-read-data&quot;
+  policy = data.aws_iam_policy_document.read.json
+}
+
+output &quot;policy_json&quot; {
+  value = data.aws_iam_policy_document.read.json
+}</code></pre></div>
+<p>The plan shows the data source as <code>&lt;= read</code> because it depends on the bucket ARN, which isn't known until the bucket exists.</p>
+</details>
+<h3 id="challenge-7-4-what-happens-when-nothing-matches">Challenge 7.4: What happens when nothing matches?</h3>
+<p>Change the AMI filter to <code>values = [&quot;this-does-not-exist-*&quot;]</code> and run <code>terraform plan</code>. What happens, and is that good or bad?</p>
+<details><summary>Show solution</summary>
+<p>The plan fails with <strong>"Your query returned no results. Please change your search criteria and try again."</strong> That's good: a wrong lookup stops the run before anything is created or replaced.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="06-variables-outputs-locals.html">← Variables &amp; outputs</a><a class="go" href="../learn/08-expressions-and-functions.html">Next lesson: Expressions &amp; functions →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

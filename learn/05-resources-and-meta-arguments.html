@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resources, references, dependencies &amp; meta-arguments · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="5">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 5</div><h1><span class="num">5</span>Resources, references, dependencies &amp; meta-arguments</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 90 min · exam objectives: 4b, 4f</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>Resource syntax, resource <strong>addresses</strong>, and arguments vs attributes</li><li>How to reference one resource from another, and how that creates <strong>implicit dependencies</strong></li><li>When you need <code>depends_on</code></li><li>The meta-arguments: <code>count</code>, <code>for_each</code>, <code>provider</code>, <code>depends_on</code> and <code>lifecycle</code></li></ul>
+<h2 id="anatomy-of-a-resource">Anatomy of a resource</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_vpc&quot; &quot;main&quot; {          # type &quot;aws_vpc&quot;, local name &quot;main&quot;
+  cidr_block           = &quot;10.0.0.0/16&quot;
+  enable_dns_hostnames = true
+  tags = { Name = &quot;learn-vpc&quot; }
+}</code></pre></div>
+<ul><li>The <strong>type</strong> (<code>aws_vpc</code>) comes from the provider: the part before the first <code>_</code> is the provider's name.</li><li>The <strong>local name</strong> (<code>main</code>) is yours. It must be unique per type within a module.</li><li>Together they form the <strong>resource address</strong>: <code>aws_vpc.main</code>. Addresses are how you refer to resources in code and on the command line (<code>-target</code>, <code>-replace</code>, <code>state show</code>).</li><li><strong>Arguments</strong> are what you set (<code>cidr_block</code>). <strong>Attributes</strong> are what you can read afterwards: all the arguments plus values the provider computes, such as <code>id</code>, <code>arn</code> and <code>default_security_group_id</code>.</li></ul>
+<h2 id="references-and-implicit-dependencies">References and implicit dependencies</h2>
+<p>Use <code>&lt;TYPE&gt;.&lt;NAME&gt;.&lt;ATTRIBUTE&gt;</code> to read an attribute:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_subnet&quot; &quot;public&quot; {
+  vpc_id                  = aws_vpc.main.id         # reference
+  cidr_block              = &quot;10.0.1.0/24&quot;
+  map_public_ip_on_launch = true
+}
+
+resource &quot;aws_security_group&quot; &quot;web&quot; {
+  name   = &quot;learn-web&quot;
+  vpc_id = aws_vpc.main.id
+}
+
+resource &quot;aws_vpc_security_group_ingress_rule&quot; &quot;http&quot; {
+  security_group_id = aws_security_group.web.id
+  cidr_ipv4         = &quot;0.0.0.0/0&quot;
+  from_port         = 80
+  to_port           = 80
+  ip_protocol       = &quot;tcp&quot;
+}
+
+resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami                    = data.aws_ami.al2023.id
+  instance_type          = &quot;t3.micro&quot;
+  subnet_id              = aws_subnet.public.id
+  vpc_security_group_ids = [aws_security_group.web.id]
+}</code></pre></div>
+<p>Every reference is also a <strong>dependency</strong>. Terraform reads them all and builds a graph: the VPC must exist before the subnet and security group; those before the instance. These are <strong>implicit dependencies</strong>, and they're how you should normally express order. Terraform creates in dependency order (independent resources in parallel) and <strong>destroys in reverse order</strong>.</p>
+<h2 id="depends-on-explicit-dependencies">depends_on: explicit dependencies</h2>
+<p>Sometimes a resource needs another one to exist first, but <strong>doesn't reference any of its attributes</strong>. Terraform can't see that dependency, so you declare it:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_iam_role_policy&quot; &quot;s3_access&quot; {
+  role   = aws_iam_role.app.id
+  policy = data.aws_iam_policy_document.s3.json
+}
+
+resource &quot;aws_instance&quot; &quot;app&quot; {
+  ami                  = data.aws_ami.al2023.id
+  instance_type        = &quot;t3.micro&quot;
+  iam_instance_profile = aws_iam_instance_profile.app.name
+
+  # The app reads S3 at boot. The policy must be attached first,
+  # but nothing here references the policy resource.
+  depends_on = [aws_iam_role_policy.s3_access]
+}</code></pre></div>
+<p><code>depends_on</code> takes a <strong>list of resource or module addresses</strong> (no attributes, no quotes). Use it as a last resort and leave a comment saying why. Over-using it makes plans slower and more conservative.</p>
+<div class="callout exam"><p><strong>Exam tip:</strong> If resource B uses an attribute of A (<code>A.id</code>), the dependency is <strong>implicit</strong>: adding <code>depends_on</code> is redundant. <code>depends_on</code> is for <strong>hidden</strong> dependencies that Terraform can't infer.</p></div>
+<h2 id="count-several-similar-resources">count: several similar resources</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  count         = 3
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+  tags = { Name = &quot;web-${count.index}&quot; }    # 0, 1, 2
+}</code></pre></div>
+<ul><li><code>count.index</code> is the instance number, starting at <strong>0</strong>.</li><li>Addresses become a list: <code>aws_instance.web[0]</code>, <code>aws_instance.web[1]</code> ...</li><li>All IDs: <code>aws_instance.web[*].id</code> (a <strong>splat</strong> expression, topic 8).</li><li><code>count = var.create ? 1 : 0</code> is the classic way to make a resource <strong>optional</strong>.</li></ul>
+<h2 id="for-each-one-resource-per-map-key-or-set-element">for_each: one resource per map key or set element</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_iam_user&quot; &quot;team&quot; {
+  for_each = toset([&quot;alice&quot;, &quot;bob&quot;, &quot;carol&quot;])
+  name     = each.key                         # each.key == each.value for a set
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;env&quot; {
+  for_each      = { dev = &quot;learn-dev-&quot;, prod = &quot;learn-prod-&quot; }
+  bucket_prefix = each.value                  # &quot;learn-dev-&quot;
+  tags          = { Env = each.key }          # &quot;dev&quot;
+}</code></pre></div>
+<ul><li><code>for_each</code> accepts a <strong>map</strong> or a <strong>set of strings</strong> (convert a list with <code>toset()</code>).</li><li>Addresses use the key: <code>aws_iam_user.team[&quot;alice&quot;]</code>, <code>aws_s3_bucket.env[&quot;prod&quot;]</code>.</li><li>A resource can't use both <code>count</code> and <code>for_each</code>.</li></ul>
+<p><strong>Which one to use?</strong> Remove <code>&quot;bob&quot;</code> from the middle of the list:</p>
+<ul><li>With <strong>count</strong> over a list, every element after Bob shifts index (Carol moves from <code>[2]</code> to <code>[1]</code>), so Terraform wants to <strong>change or recreate</strong> Carol.</li><li>With <strong>for_each</strong>, only <code>[&quot;bob&quot;]</code> is destroyed. Carol's address doesn't change.</li></ul>
+<p>Rule of thumb: use <code>count</code> for "N identical copies" or "on/off"; use <code>for_each</code> whenever items have their own identity.</p>
+<div class="callout note"><p><strong>Remember:</strong> <code>count</code> and <code>for_each</code> values must be <strong>known at plan time</strong>. You can't use an attribute that's only known after apply, such as the ID of a resource created in the same run.</p></div>
+<h2 id="lifecycle-change-how-terraform-replaces-or-deletes">lifecycle: change how Terraform replaces or deletes</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+
+  lifecycle {
+    create_before_destroy = true            # build the replacement first, then delete the old one
+    prevent_destroy       = false           # true = any plan that destroys this fails
+    ignore_changes        = [tags[&quot;LastPatched&quot;]]   # don&#x27;t fight changes made outside Terraform
+    replace_triggered_by  = [aws_security_group.web]    # replace this whenever that resource changes
+  }
+}</code></pre></div>
+<div class="table"><table><thead><tr><th>Setting</th><th>Use it when</th></tr></thead><tbody><tr><td><code>create_before_destroy</code></td><td>Avoid downtime on replacement. Watch out for unique names: the new and old resource exist together</td></tr><tr><td><code>prevent_destroy</code></td><td>Protect critical resources (databases, state buckets) from accidental deletion. Note: deleting the whole block from code removes the protection too</td></tr><tr><td><code>ignore_changes</code></td><td>Another system legitimately changes an attribute (autoscaling sets <code>desired_capacity</code>, a patch tool sets a tag). <code>ignore_changes = all</code> ignores every attribute</td></tr><tr><td><code>replace_triggered_by</code></td><td>A resource should be rebuilt when something it doesn't reference directly changes</td></tr></tbody></table></div>
+<p>Lifecycle also supports <code>precondition</code> and <code>postcondition</code> blocks, covered in topic 9.</p>
+<h2 id="the-provider-meta-argument">The provider meta-argument</h2>
+<p>As you saw in topic 4, <code>provider = aws.west</code> makes a resource use an aliased provider configuration.</p>
+<h2 id="what-happens-to-a-resource-over-time">What happens to a resource over time</h2>
+<div class="table"><table><thead><tr><th>You do this</th><th>Plan shows</th></tr></thead><tbody><tr><td>Add a resource block</td><td><code>+ create</code></td></tr><tr><td>Change an updatable argument</td><td><code>~ update in-place</code></td></tr><tr><td>Change an argument that forces a new resource</td><td><code>-/+ replace</code></td></tr><tr><td>Remove the block (or <code>count</code> drops)</td><td><code>- destroy</code></td></tr><tr><td>Someone deletes it in the console</td><td><code>+ create</code> again (state refreshed, object gone)</td></tr></tbody></table></div>
+<h2 id="summary">Summary</h2>
+<ul><li>Address = <code>type.name</code> (with <code>[index]</code> or <code>[&quot;key&quot;]</code> for <code>count</code>/<code>for_each</code>).</li><li>References create <strong>implicit</strong> dependencies; <code>depends_on</code> is only for hidden ones.</li><li><code>count</code> for identical copies; <code>for_each</code> for items with identity.</li><li><code>lifecycle</code> changes replacement and deletion behaviour: <code>create_before_destroy</code>, <code>prevent_destroy</code>, <code>ignore_changes</code>, <code>replace_triggered_by</code>.</li></ul></article></div><div class="pager"><a href="04-providers-and-lock-file.html">← Providers &amp; lock file</a><button class="done-btn" data-key="learn-5" type="button">Mark lesson as done</button><a class="go" href="../test/05-resources-and-meta-arguments.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Debugging, graph &amp; testing · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="16">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 16</div><h1><span class="num">16</span>Debugging, graph &amp; testing</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (16 questions) · <a href="../learn/16-debugging-and-testing.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><h3 id="challenge-16-1-capture-a-debug-log">Challenge 16.1: Capture a debug log</h3>
+<p>Run <code>terraform plan</code> on any earlier configuration with <strong>DEBUG</strong> logging written to <code>debug.log</code>. Find in the log the line where the AWS provider calls an API (search for <code>DescribeImages</code> if your configuration has the AMI data source, or <code>HTTP Request</code>). Then turn logging off.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">$env:TF_LOG = &quot;DEBUG&quot;; $env:TF_LOG_PATH = &quot;debug.log&quot;
+terraform plan
+Select-String -Path debug.log -Pattern &quot;DescribeImages&quot; | Select-Object -First 3
+Remove-Item Env:TF_LOG, Env:TF_LOG_PATH</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">TF_LOG=DEBUG TF_LOG_PATH=debug.log terraform plan
+grep -m3 DescribeImages debug.log</code></pre></div>
+<p>The bash one-liner sets the variables only for that one command. Delete <code>debug.log</code> afterwards: it can contain sensitive details.</p>
+</details>
+<h3 id="challenge-16-2-only-the-provider">Challenge 16.2: Only the provider</h3>
+<p>You suspect the AWS API is returning an unexpected error, but you don't want the noise from Terraform core. Which variables do you set?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">export TF_LOG_PROVIDER=DEBUG
+export TF_LOG_PATH=provider.log</code></pre></div>
+<p><code>TF_LOG_PROVIDER</code> sets the level for providers only (<code>TF_LOG_CORE</code> does the same for core). Leaving <code>TF_LOG</code> unset keeps core quiet.</p>
+</details>
+<h3 id="challenge-16-3-draw-the-graph">Challenge 16.3: Draw the graph</h3>
+<p>Take your challenge 5.1 network configuration and generate its dependency graph. Which resource has no dependencies? Which one has the most?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform graph &gt; graph.dot</code></pre></div>
+<p>Open <a href="https://dreampuf.github.io/GraphvizOnline/" target="_blank" rel="noopener">GraphvizOnline</a> and paste the contents of <code>graph.dot</code>. <code>aws_vpc.main</code> has no dependencies (apart from the provider); the subnet, internet gateway, route table and security group all point to it. The route table association depends on both the subnet and the route table.</p>
+</details>
+<h3 id="challenge-16-4-write-a-test-with-no-cloud-at-all">Challenge 16.4: Write a test with no cloud at all</h3>
+<p>For your <code>secure-bucket</code> module (challenge 14.2), write <code>tests/defaults.tftest.hcl</code> that uses a <strong>mock AWS provider</strong> and checks, with <code>command = plan</code>, that:</p>
+<ol><li>versioning is <code>Enabled</code> by default</li><li>all four public-access-block settings are <code>true</code></li></ol>
+<p>Add a second <code>run</code> that sets <code>versioning = false</code> and checks the status is <code>Disabled</code>. Run <code>terraform test</code> from the module folder.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">mock_provider &quot;aws&quot; {}
+
+variables {
+  name_prefix = &quot;test-&quot;
+}
+
+run &quot;secure_defaults&quot; {
+  command = plan
+
+  assert {
+    condition     = aws_s3_bucket_versioning.this.versioning_configuration[0].status == &quot;Enabled&quot;
+    error_message = &quot;Versioning must default to Enabled&quot;
+  }
+
+  assert {
+    condition = alltrue([
+      aws_s3_bucket_public_access_block.this.block_public_acls,
+      aws_s3_bucket_public_access_block.this.block_public_policy,
+      aws_s3_bucket_public_access_block.this.ignore_public_acls,
+      aws_s3_bucket_public_access_block.this.restrict_public_buckets,
+    ])
+    error_message = &quot;All public access must be blocked&quot;
+  }
+}
+
+run &quot;versioning_off&quot; {
+  command = plan
+  variables {
+    versioning = false
+  }
+
+  assert {
+    condition     = aws_s3_bucket_versioning.this.versioning_configuration[0].status == &quot;Disabled&quot;
+    error_message = &quot;Versioning should be Disabled when turned off&quot;
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">cd modules/secure-bucket
+terraform init
+terraform test</code></pre></div>
+<p>Expected: <code>2 passed, 0 failed</code>. With <code>mock_provider</code> nothing touches AWS, so you don't even need credentials.</p>
+</details>
+<h3 id="challenge-16-5-test-that-bad-input-fails">Challenge 16.5: Test that bad input fails</h3>
+<p>Add a validation to the module's <code>name_prefix</code> (lowercase letters, digits and hyphens only) and a test <code>run</code> that proves the value <code>&quot;Bad_Prefix&quot;</code> is rejected.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;name_prefix&quot; {
+  type = string
+  validation {
+    condition     = can(regex(&quot;^[a-z0-9-]+$&quot;, var.name_prefix))
+    error_message = &quot;name_prefix may only contain a-z, 0-9 and &#x27;-&#x27;.&quot;
+  }
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">run &quot;rejects_bad_prefix&quot; {
+  command = plan
+  variables {
+    name_prefix = &quot;Bad_Prefix&quot;
+  }
+  expect_failures = [var.name_prefix]
+}</code></pre></div>
+<p>The run <strong>passes</strong> because the validation failed as expected.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="15-workspaces-and-provisioners.html">← Workspaces &amp; provisioners</a><a class="go" href="../learn/17-hcp-terraform.html">Next lesson: HCP Terraform →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

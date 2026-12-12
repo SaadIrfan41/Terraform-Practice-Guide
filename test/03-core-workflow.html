@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: The core workflow: init, fmt, validate, plan, apply, destroy · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="3">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 3</div><h1><span class="num">3</span>The core workflow: init, fmt, validate, plan, apply, destroy</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (52 questions) · <a href="../learn/03-core-workflow.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><h3 id="challenge-3-1-watch-each-command">Challenge 3.1: Watch each command</h3>
+<p>In a copy of your topic 2 configuration, delete the <code>.terraform</code> folder and <code>.terraform.lock.hcl</code>. Then:</p>
+<ol><li>Run <code>terraform validate</code>. What happens, and why?</li><li>Run <code>terraform init</code>. List the files and folders it created.</li><li>Run <code>terraform plan</code>. How many resources will be added?</li></ol>
+<details><summary>Show solution</summary>
+<ol><li>It fails, asking you to run <code>terraform init</code>: validate needs the provider's schema, which hasn't been downloaded.</li><li><code>.terraform/</code> (containing <code>providers/registry.terraform.io/hashicorp/aws/...</code>) and <code>.terraform.lock.hcl</code>.</li><li><code>Plan: 1 to add, 0 to change, 0 to destroy.</code> (if you destroyed the instance last time).</li></ol>
+</details>
+<h3 id="challenge-3-2-format-a-messy-file">Challenge 3.2: Format a messy file</h3>
+<p>Paste this into <code>messy.tf</code> in your folder, run the command that shows what would change <strong>without changing it</strong>, then the command that fixes it.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+ami = data.aws_ami.al2023.id
+    instance_type=&quot;t3.micro&quot;
+  tags = { Name = &quot;messy&quot;
+  Env=&quot;lab&quot; }
+}</code></pre></div>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform fmt -check -diff
+terraform fmt</code></pre></div>
+<p><code>-check</code> exits with a non-zero code and lists <code>messy.tf</code>; <code>-diff</code> shows the changes. <code>terraform fmt</code> rewrites it to:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;web&quot; {
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+  tags = { Name = &quot;messy&quot;
+  Env = &quot;lab&quot; }
+}</code></pre></div>
+<p><code>fmt</code> fixes indentation and alignment, but it doesn't reflow a map written on one line, so tidy that by hand. Delete <code>messy.tf</code> afterwards (it defines a second <code>aws_instance.web</code> and would clash with your main file).</p>
+</details>
+<h3 id="challenge-3-3-in-place-or-replace">Challenge 3.3: In place or replace?</h3>
+<p>Apply your configuration. Then make each change below <strong>one at a time</strong>, run <code>terraform plan</code>, and record whether the plan shows <code>~</code> (update in place) or <code>-/+</code> (replace). Undo each change before the next.</p>
+<ol><li>Change the <code>Name</code> tag.</li><li>Change <code>instance_type</code> from <code>t3.micro</code> to <code>t3.small</code>.</li><li>Change <code>ami</code> to a fixed, different AMI ID (for example another one from the EC2 console's AMI catalog).</li></ol>
+<details><summary>Show solution</summary>
+<ol><li><code>~</code> <strong>update in place</strong>: tags can be changed on a running instance.</li><li><code>~</code> <strong>update in place</strong>: AWS can resize an instance (it stops and starts it, but the instance ID stays).</li><li><code>-/+</code> <strong>replace</strong>, with <code># forces replacement</code> next to <code>ami</code>. An instance can't change its image, so Terraform destroys it and creates a new one.</li></ol>
+<p>Which arguments force replacement is decided by the provider; the docs for each resource say so.</p>
+</details>
+<h3 id="challenge-3-4-reviewed-plan-applied-plan">Challenge 3.4: Reviewed plan = applied plan</h3>
+<p>Save a plan to a file, inspect it, then apply exactly that plan. Then try to apply the same file a second time. What happens?</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -out=tfplan
+terraform show tfplan
+terraform apply tfplan
+terraform apply tfplan</code></pre></div>
+<p>The first apply runs with <strong>no confirmation prompt</strong>: approving the saved plan <em>is</em> the confirmation. The second fails with an error that the plan is <strong>stale</strong>: the state has changed since the plan was made. Saved plans can only be applied once.</p>
+</details>
+<h3 id="challenge-3-5-rebuild-without-changing-code">Challenge 3.5: Rebuild without changing code</h3>
+<p>Your instance is "broken". Force Terraform to replace it without editing any <code>.tf</code> file, and preview it first. Then destroy everything.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -replace=&quot;aws_instance.web&quot;
+terraform apply -replace=&quot;aws_instance.web&quot;
+terraform destroy</code></pre></div>
+<p>The plan shows <code>-/+</code> with the note <code>will be replaced, as requested</code>. Older material uses <code>terraform taint aws_instance.web</code>; that still exists but is deprecated in favour of <code>-replace</code>.</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="02-setup-and-first-config.html">← Setup &amp; first config</a><a class="go" href="../learn/04-providers-and-lock-file.html">Next lesson: Providers &amp; lock file →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

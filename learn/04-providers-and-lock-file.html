@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Providers &amp; the dependency lock file · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="4">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 4</div><h1><span class="num">4</span>Providers &amp; the dependency lock file</h1><p class="meta"><span class="lvl beginner">Beginner</span> · about 45 min · exam objectives: 2a, 2b, 2c</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>How Terraform core and providers fit together</li><li>The <code>terraform</code> block: <code>required_version</code> and <code>required_providers</code></li><li>Version constraints (<code>=</code>, <code>&gt;=</code>, <code>~&gt;</code> ...) and how to choose them</li><li>Configuring providers, including <strong>multiple configurations with <code>alias</code></strong></li><li>The dependency lock file <code>.terraform.lock.hcl</code></li></ul>
+<h2 id="terraform-core-and-plugins">Terraform core and plugins</h2>
+<p>Terraform has two parts:</p>
+<ul><li><strong>Terraform core</strong>: the <code>terraform</code> binary. It reads configuration, builds the dependency graph, manages state, and runs the plan/apply logic.</li><li><strong>Providers</strong>: separate <strong>plugins</strong>, one per platform. Each knows the resources and data sources of one API, and how to create, read, update and delete them. Core talks to providers over RPC.</li></ul>
+<p>Providers are released on their own schedule, separately from Terraform. That's why you pin <strong>both</strong> the Terraform version and each provider version.</p>
+<p>Providers live in a <strong>registry</strong>. Each has a <strong>source address</strong>: <code>[hostname/]namespace/type</code>.</p>
+<div class="table"><table><thead><tr><th>Source</th><th>Means</th></tr></thead><tbody><tr><td><code>hashicorp/aws</code></td><td><code>registry.terraform.io/hashicorp/aws</code> (the public registry is the default hostname)</td></tr><tr><td><code>integrations/github</code></td><td>the GitHub provider, maintained by GitHub</td></tr><tr><td><code>app.terraform.io/acme/internal</code></td><td>a private provider in an HCP Terraform organisation</td></tr></tbody></table></div>
+<p>Registry badges: <strong>Official</strong> (owned by HashiCorp), <strong>Partner</strong> (owned by a technology company, verified by HashiCorp), <strong>Community</strong> (published by individuals). Archived providers are no longer maintained.</p>
+<h2 id="the-terraform-block">The terraform block</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">terraform {
+  required_version = &quot;&gt;= 1.12&quot;        # which Terraform CLI versions may run this code
+
+  required_providers {
+    aws = {                            # local name used in this module
+      source  = &quot;hashicorp/aws&quot;        # where to download it
+      version = &quot;~&gt; 6.0&quot;               # which versions are acceptable
+    }
+    random = {
+      source  = &quot;hashicorp/random&quot;
+      version = &quot;~&gt; 3.7&quot;
+    }
+  }
+}</code></pre></div>
+<p>If the running Terraform doesn't satisfy <code>required_version</code>, every command fails straight away with "Unsupported Terraform Core version". That protects the state from being written by an unexpected version.</p>
+<p>If you use a resource such as <code>random_pet</code> <strong>without</strong> declaring <code>random</code> in <code>required_providers</code>, Terraform guesses <code>hashicorp/random</code> and the newest version. It works, but always declare providers explicitly: non-HashiCorp providers <strong>must</strong> be declared or <code>init</code> fails.</p>
+<h2 id="version-constraints">Version constraints</h2>
+<div class="table"><table><thead><tr><th>Constraint</th><th>Allows</th></tr></thead><tbody><tr><td><code>= 6.2.0</code> or <code>6.2.0</code></td><td>exactly 6.2.0</td></tr><tr><td><code>!= 6.1.0</code></td><td>anything except 6.1.0</td></tr><tr><td><code>&gt;= 6.0</code></td><td>6.0 or newer, <strong>including 7.x, 8.x</strong></td></tr><tr><td><code>&lt; 7.0</code></td><td>anything below 7.0</td></tr><tr><td><code>&gt;= 6.0, &lt; 7.0</code></td><td>any 6.x</td></tr><tr><td><code>~&gt; 6.0</code></td><td><strong>≥ 6.0 and &lt; 7.0</strong> (only the right-most number may grow)</td></tr><tr><td><code>~&gt; 6.2.0</code></td><td><strong>≥ 6.2.0 and &lt; 6.3.0</strong> (patch releases only)</td></tr></tbody></table></div>
+<p><code>~&gt;</code> is the "pessimistic constraint operator". Read it as "this version or newer, but only increase the <strong>last</strong> number written".</p>
+<div class="callout exam"><p><strong>Exam tip:</strong> <code>~&gt; 1.2</code> allows 1.2, 1.3, ... 1.99 but not 2.0. <code>~&gt; 1.2.0</code> allows 1.2.x only. This difference is a classic question.</p></div>
+<p>Recommended practice:</p>
+<ul><li>In <strong>root modules</strong> (what you run): use <code>~&gt;</code> on the major version, e.g. <code>~&gt; 6.0</code>, and commit the lock file.</li><li>In <strong>reusable modules</strong>: give a <strong>minimum</strong> only, e.g. <code>&gt;= 6.0</code>, so callers can choose newer versions.</li></ul>
+<h2 id="configuring-a-provider">Configuring a provider</h2>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;
+
+  default_tags {                       # AWS provider feature: tags added to every resource
+    tags = {
+      ManagedBy = &quot;terraform&quot;
+      Project   = &quot;learn&quot;
+    }
+  }
+}</code></pre></div>
+<p>Credentials <strong>don't belong here</strong>. The AWS provider finds them in this order, among others: environment variables (<code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>, <code>AWS_PROFILE</code>), the shared files <code>~/.aws/credentials</code> and <code>~/.aws/config</code>, then an IAM role if running on AWS (EC2, ECS, CI runners). In HCP Terraform you use workspace variables or dynamic credentials (topic 17).</p>
+<h2 id="multiple-configurations-of-one-provider-alias">Multiple configurations of one provider: alias</h2>
+<p>One provider block per provider is the <strong>default</strong> configuration. To use the same provider with different settings, such as two regions or two accounts, add more blocks with an <strong><code>alias</code></strong>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">provider &quot;aws&quot; {
+  region = &quot;us-east-1&quot;                 # default: used when nothing else is specified
+}
+
+provider &quot;aws&quot; {
+  alias  = &quot;west&quot;
+  region = &quot;us-west-2&quot;
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;logs_east&quot; {
+  bucket_prefix = &quot;logs-east-&quot;         # uses the default provider
+}
+
+resource &quot;aws_s3_bucket&quot; &quot;logs_west&quot; {
+  provider      = aws.west             # &lt;provider name&gt;.&lt;alias&gt;
+  bucket_prefix = &quot;logs-west-&quot;
+}</code></pre></div>
+<ul><li>Two <code>provider &quot;aws&quot;</code> blocks <strong>without</strong> an alias → error <code>Duplicate provider configuration</code>.</li><li>A resource chooses a non-default configuration with the <code>provider</code> meta-argument: <code>provider = aws.west</code> (no quotes).</li><li>A module receives one with the <code>providers</code> map: <code>providers = { aws = aws.west }</code> (topic 14).</li><li>Different providers can of course sit in the same file. <code>aws</code>, <code>azurerm</code> and <code>random</code> can all appear in one configuration.</li></ul>
+<h2 id="the-dependency-lock-file">The dependency lock file</h2>
+<p><code>terraform init</code> writes <code>.terraform.lock.hcl</code>:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">provider &quot;registry.terraform.io/hashicorp/aws&quot; {
+  version     = &quot;6.12.0&quot;
+  constraints = &quot;~&gt; 6.0&quot;
+  hashes = [
+    &quot;h1:abc...=&quot;,
+    &quot;zh:123...&quot;,
+  ]
+}</code></pre></div>
+<ul><li>It records the <strong>exact provider version</strong> selected and <strong>checksums</strong> of the package, so every teammate and every pipeline installs the <strong>same</strong> build, and a tampered download is rejected.</li><li>On later <code>init</code> runs, Terraform <strong>reuses the locked version</strong> even if a newer one matches your constraint.</li><li>To move to newer versions: <code>terraform init -upgrade</code>. Terraform picks the newest version allowed by your constraints and rewrites the lock file. Review the change in Git like any other.</li><li>If you <strong>tighten</strong> a constraint so the locked version no longer fits, <code>init</code> fails until you run <code>init -upgrade</code>.</li><li>It covers <strong>providers only</strong>, not modules. Modules are pinned with <code>version</code> in the <code>module</code> block (topic 14).</li><li><strong>Commit it to version control.</strong></li></ul>
+<p>Teams on mixed operating systems pre-record checksums for every platform:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64</code></pre></div>
+<h2 id="where-providers-are-installed">Where providers are installed</h2>
+<p><code>init</code> downloads providers into the hidden <code>.terraform/providers</code> folder of each working directory. On machines with many projects you can share downloads with a <strong>plugin cache</strong>: set <code>TF_PLUGIN_CACHE_DIR</code> or <code>plugin_cache_dir</code> in the CLI config file.</p>
+<h2 id="summary">Summary</h2>
+<ul><li>Core is the engine; providers are plugins, versioned separately, downloaded by <code>init</code>.</li><li><code>required_version</code> pins the CLI; <code>required_providers</code> sets each provider's <strong>source</strong> and <strong>version</strong>.</li><li><code>~&gt; 6.0</code> = any 6.x. <code>~&gt; 6.2.0</code> = any 6.2.x.</li><li>Use <code>alias</code> for extra configurations of the same provider; select them with <code>provider = aws.alias</code>.</li><li><code>.terraform.lock.hcl</code> locks exact versions and hashes. Commit it; upgrade with <code>init -upgrade</code>.</li></ul></article></div><div class="pager"><a href="03-core-workflow.html">← Core workflow</a><button class="done-btn" data-key="learn-4" type="button">Mark lesson as done</button><a class="go" href="../test/04-providers-and-lock-file.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

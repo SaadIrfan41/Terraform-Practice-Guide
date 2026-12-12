@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drift, inspecting state &amp; refactoring · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="learn" data-root="../" data-topic="12">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#learn">Learn</a> › Topic 12</div><h1><span class="num">12</span>Drift, inspecting state &amp; refactoring</h1><p class="meta"><span class="lvl intermediate">Intermediate</span> · about 60 min · exam objectives: 6d, 7b</p><div class="with-toc"><aside class="toc" aria-label="On this page"></aside><article class="lesson"><h2 id="what-you-ll-learn">What you'll learn</h2>
+<ul><li>What <strong>drift</strong> is and how to detect and resolve it with <code>-refresh-only</code></li><li>Inspecting state: <code>terraform show</code>, <code>state list</code>, <code>state show</code>, <code>output</code></li><li>Refactoring safely with <code>moved</code> and <code>removed</code> blocks, and the old <code>state mv</code> / <code>state rm</code> commands</li><li>Forcing replacement with <code>-replace</code></li></ul>
+<h2 id="drift">Drift</h2>
+<p><strong>Drift</strong> means the real infrastructure no longer matches what Terraform recorded in state. Usually someone changed something by hand in the console, or another tool or process changed it.</p>
+<p>Every normal <code>plan</code> and <code>apply</code> <strong>refreshes</strong> first: it reads each resource's current settings from the provider. Then it plans to bring reality back to your <strong>code</strong>. So if someone changed an instance's tag by hand, the next plan shows <code>~</code> to change it back.</p>
+<p>Sometimes you don't want to undo the change yet. You just want to <em>see</em> it, or accept it into state:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform plan -refresh-only      # show what changed outside Terraform; proposes no infrastructure changes
+terraform apply -refresh-only     # accept the real-world values into state (changes nothing in the cloud)</code></pre></div>
+<div class="table"><table><thead><tr><th>Situation</th><th>What to do</th></tr></thead><tbody><tr><td>Manual change was wrong</td><td>Normal <code>terraform apply</code>: your code wins, the change is reverted</td></tr><tr><td>Manual change was right</td><td>Update your <strong>code</strong> to match, then <code>apply</code> shows no changes</td></tr><tr><td>You only want to record reality</td><td><code>terraform apply -refresh-only</code></td></tr><tr><td>A resource was deleted by hand</td><td>Normal plan shows <code>+ create</code>, and apply recreates it</td></tr><tr><td>Another system should own an attribute</td><td><code>lifecycle { ignore_changes = [...] }</code></td></tr></tbody></table></div>
+<p><code>terraform refresh</code> does the same as <code>apply -refresh-only -auto-approve</code> but without showing you what changes first. It's <strong>deprecated</strong>; use <code>-refresh-only</code>.</p>
+<h2 id="inspecting-state">Inspecting state</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform state list                         # every resource address in state
+terraform state list aws_instance.web        # filter by address prefix
+terraform state show aws_instance.web[0]     # all attributes of ONE resource
+terraform show                               # the whole state, human-readable
+terraform show -json                         # the whole state as JSON (for tools/scripts)
+terraform show tfplan                        # a saved plan file
+terraform output                             # just the outputs
+terraform state pull &gt; backup.tfstate        # download the raw state (e.g. from a remote backend)</code></pre></div>
+<div class="callout exam"><p><strong>Exam tip:</strong> <code>terraform show</code> = the <strong>entire</strong> state (or a plan file). <code>terraform state show ADDRESS</code> = <strong>one</strong> resource. <code>terraform state list</code> = just the <strong>addresses</strong>. All three are read-only.</p></div>
+<h2 id="refactoring-renaming-and-moving-resources">Refactoring: renaming and moving resources</h2>
+<p>If you rename a resource in code, from <code>aws_instance.web</code> to <code>aws_instance.app</code>, Terraform sees one resource removed and one added, and plans to <strong>destroy and recreate</strong> it. To tell Terraform "same object, new address", use a <code>moved</code> block (Terraform 1.1+):</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;aws_instance&quot; &quot;app&quot; {          # was &quot;web&quot;
+  ami           = data.aws_ami.al2023.id
+  instance_type = &quot;t3.micro&quot;
+}
+
+moved {
+  from = aws_instance.web
+  to   = aws_instance.app
+}</code></pre></div>
+<p>The plan shows <code># aws_instance.web has moved to aws_instance.app</code> and <strong>no</strong> changes. <code>moved</code> also works for:</p>
+<ul><li>adding <code>count</code>/<code>for_each</code>: <code>from = aws_instance.web</code> → <code>to = aws_instance.web[0]</code> or <code>[&quot;blue&quot;]</code></li><li>moving resources into a module: <code>from = aws_s3_bucket.logs</code> → <code>to = module.logging.aws_s3_bucket.this</code></li><li>renaming a module: <code>from = module.old</code> → <code>to = module.new</code></li></ul>
+<p>Keep <code>moved</code> blocks in the code for a while (especially in shared modules) so everyone's state gets updated. They're harmless once applied, and removing them too early would break anyone who hasn't applied yet.</p>
+<p>The older command-line way does the same thing immediately, without review:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform state mv aws_instance.web aws_instance.app</code></pre></div>
+<p><code>moved</code> blocks are preferred because they're <strong>reviewed in a plan</strong> and work for everyone who uses the code.</p>
+<h2 id="stop-managing-a-resource-without-destroying-it">Stop managing a resource without destroying it</h2>
+<p>To make Terraform <strong>forget</strong> a resource but leave it running (for example, handing it over to another team's configuration), use a <code>removed</code> block (Terraform 1.7+), and delete the resource block itself:</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">removed {
+  from = aws_s3_bucket.legacy
+  lifecycle {
+    destroy = false          # forget it; don&#x27;t delete the real bucket
+  }
+}</code></pre></div>
+<p>The plan shows <code>will no longer be managed by Terraform</code> and the bucket stays in AWS. The command-line equivalent is:</p>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform state rm aws_s3_bucket.legacy</code></pre></div>
+<p>If you simply delete a resource block <strong>without</strong> a <code>removed</code> block, Terraform <strong>destroys</strong> the real object.</p>
+<h2 id="forcing-replacement">Forcing replacement</h2>
+<div class="code"><div class="code-head"><span>Any shell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-shell">terraform apply -replace=&quot;aws_instance.web&quot;</code></pre></div>
+<p>Use it when an object is damaged or misconfigured internally and you want a clean rebuild without code changes. It replaced <code>terraform taint</code> / <code>untaint</code> (deprecated). Terraform also marks a resource <strong>tainted</strong> automatically if its creation partly failed (for example a provisioner failed, topic 15), and the next apply replaces it.</p>
+<h2 id="summary">Summary</h2>
+<ul><li>Drift = reality ≠ state. Normal plan reverts it; <code>plan/apply -refresh-only</code> shows or accepts it.</li><li><code>state list</code> (addresses), <code>state show</code> (one resource), <code>show</code> (everything) are read-only inspectors.</li><li>Rename/move with <code>moved</code> blocks (reviewed in plan) rather than <code>state mv</code>.</li><li>Forget without destroying: <code>removed { lifecycle { destroy = false } }</code> or <code>state rm</code>.</li><li>Rebuild on demand: <code>apply -replace=ADDRESS</code>.</li></ul></article></div><div class="pager"><a href="11-state-and-backends.html">← State &amp; backends</a><button class="done-btn" data-key="learn-12" type="button">Mark lesson as done</button><a class="go" href="../test/12-drift-and-refactoring.html">Test yourself on this topic →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>

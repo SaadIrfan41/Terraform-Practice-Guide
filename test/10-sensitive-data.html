@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test: Sensitive data &amp; secrets · Terraform: Learn &amp; Test</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body data-page="test" data-root="../" data-topic="10">
+<header class="top"><a class="brand" href="../index.html">Terraform <span>Learn &amp; Test</span></a>
+<nav><a href="../index.html#learn">1 · Learn</a><a href="../index.html#test">2 · Test</a><a href="../test/exam.html">Exam simulator</a></nav></header>
+<main><div class="crumb"><a href="../index.html#test">Test</a> › Topic 10</div><h1><span class="num">10</span>Sensitive data &amp; secrets</h1><p class="meta">Part A: hands-on challenges · Part B: quiz (10 questions) · <a href="../learn/10-sensitive-data.html">re-read the lesson</a></p><section class="challenges"><h2 id="part-a">Part A · Challenges</h2><p>These challenges use the <code>random</code> provider and local state, so they cost nothing.</p>
+<h3 id="challenge-10-1-where-does-the-secret-go">Challenge 10.1: Where does the secret go?</h3>
+<p>Create a configuration with <code>resource &quot;random_password&quot; &quot;db&quot; { length = 16 }</code> and an output of its <code>result</code>.</p>
+<ol><li>Run <code>apply</code>. What happens, and how do you fix it?</li><li>After fixing, run <code>terraform output</code> and <code>terraform output &lt;name&gt;</code>. What's the difference?</li><li>Search <code>terraform.tfstate</code> for the password. Is it there?</li></ol>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">resource &quot;random_password&quot; &quot;db&quot; {
+  length = 16
+}
+
+output &quot;db_password&quot; {
+  value     = random_password.db.result
+  sensitive = true
+}</code></pre></div>
+<ol><li>Without <code>sensitive = true</code> on the output, plan fails: <strong>Output refers to sensitive values</strong>. <code>random_password.result</code> is sensitive, so outputs using it must be marked too.</li><li><code>terraform output</code> shows <code>db_password = &lt;sensitive&gt;</code>; <code>terraform output db_password</code> prints the actual password.</li><li>Yes, in plain text:</li></ol>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">Select-String -Path terraform.tfstate -Pattern &#x27;&quot;result&quot;&#x27;</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">grep &#x27;&quot;result&quot;&#x27; terraform.tfstate</code></pre></div>
+<p>That's why state must be protected.</p>
+</details>
+<h3 id="challenge-10-2-secret-from-the-environment">Challenge 10.2: Secret from the environment</h3>
+<p>Declare a sensitive variable <code>api_token</code> with no default. Supply it <strong>without</strong> putting it in any file, and show that <code>plan</code> doesn't print it.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;api_token&quot; {
+  type      = string
+  sensitive = true
+}
+
+resource &quot;terraform_data&quot; &quot;demo&quot; {
+  input = var.api_token
+}</code></pre></div>
+<div class="code"><div class="code-head"><span>PowerShell</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-powershell">$env:TF_VAR_api_token = &quot;abc123&quot;
+terraform plan
+Remove-Item Env:TF_VAR_api_token</code></pre></div>
+<div class="code"><div class="code-head"><span>Bash / zsh</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-bash">export TF_VAR_api_token=abc123
+terraform plan
+unset TF_VAR_api_token</code></pre></div>
+<p>The plan shows <code>input = (sensitive value)</code>. But apply it and the token <strong>is</strong> stored in state, because <code>terraform_data.input</code> is a normal argument. Challenge 10.3 fixes that.</p>
+</details>
+<h3 id="challenge-10-3-keep-it-out-of-state">Challenge 10.3: Keep it out of state</h3>
+<p>Change 10.2 so the token can <strong>never</strong> be written to state: add <code>ephemeral = true</code> to the variable. Run <code>terraform validate</code> and read the error. Then name two places where an ephemeral value <em>is</em> allowed.</p>
+<details><summary>Show solution</summary>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">variable &quot;api_token&quot; {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+resource &quot;terraform_data&quot; &quot;demo&quot; {
+  input = var.api_token          # ERROR
+}</code></pre></div>
+<p>Terraform rejects it with <strong>Invalid use of ephemeral value</strong>: <code>input</code> is not a write-only argument, so the value would end up in state. Valid uses include provider blocks, e.g.</p>
+<div class="code"><div class="code-head"><span>HCL</span><button class="copy" type="button">Copy</button></div><pre><code class="lang-hcl">provider &quot;github&quot; {
+  token = var.api_token          # ephemeral is fine here: provider config isn&#x27;t stored in state
+}</code></pre></div>
+<p>…and <strong>write-only arguments</strong> like <code>password_wo</code> on <code>aws_db_instance</code> (shown in the lesson), as well as <code>locals</code> and other ephemeral blocks.</p>
+</details>
+<h3 id="challenge-10-4-rank-the-options">Challenge 10.4: Rank the options</h3>
+<p>Put these ways of giving Terraform a database password in order from <strong>least</strong> to <strong>most</strong> secure, and say why:</p>
+<p>A. <code>password = &quot;Sup3rS3cret&quot;</code> in <code>main.tf</code> B. <code>TF_VAR_db_password</code> in a CI secret, variable marked <code>sensitive</code> C. <code>password_wo</code> fed by an <code>ephemeral</code> resource that reads AWS Secrets Manager D. <code>manage_master_user_password = true</code> on RDS E. <code>db_password = &quot;...&quot;</code> in a committed <code>terraform.tfvars</code></p>
+<details><summary>Show solution</summary>
+<p><strong>A ≈ E</strong> (worst: the secret is in Git forever) → <strong>B</strong> (not in Git, hidden in output, but still stored in state) → <strong>C</strong> (never in state or plan; read at run time from a secrets manager) → <strong>D</strong> (best: AWS generates and rotates the password, and Terraform never handles it at all).</p>
+</details></section><section class="quiz-wrap"><h2 id="part-b">Part B · Quiz</h2><div id="quiz"></div></section><div class="pager"><a href="09-custom-conditions.html">← Custom conditions</a><a class="go" href="../learn/11-state-and-backends.html">Next lesson: State &amp; backends →</a></div></main>
+<footer>Built for Terraform 1.12+ and AWS provider 6.x · progress is saved in this browser only</footer>
+<script src="../assets/data.js"></script><script src="../assets/app.js"></script></body></html>
